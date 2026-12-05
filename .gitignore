@@ -10,3 +10,4 @@ models/
 .pytest_cache/
 *.egg-info/
 CLAUDE.md
+PLAN.md
