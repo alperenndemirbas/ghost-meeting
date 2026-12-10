@@ -1,50 +1,54 @@
-# 👻 Ghost Meeting — Görüntü İşleme ve Donanım Performans Testi (PoC)
+# 👻 Ghost Meeting
 
-Bu proje, **TD SYNNEX** staj sunumu kapsamında geliştirilmiş bir kavram kanıtlama (Proof of Concept) uygulamasıdır. 
+An edge-AI agent that frees up **ghost bookings**: meeting rooms that are reserved but never used.
 
-Temel amacı; gerçek zamanlı bir görüntü işleme (Computer Vision) senaryosu üzerinden yapay zeka modellerinin çalışma mantığını göstermek ve **standart işlemci (CPU)** ile **NVIDIA GPU (TensorRT Engine)** arasındaki çıkarım gecikmesini (Inference Latency - `ms`) ve `FPS` farkını somut olarak kıyaslamaktır.
+A camera watches the room and compares what it sees with the room's calendar:
 
----
+- **Booked but empty:** after 10 minutes, the organizer gets a Slack message with "I'm coming" / "Cancel" buttons. If they cancel or don't answer, the room is released in Google Calendar.
+- **Occupied but not booked:** the system asks out loud, in Turkish, whether it should book the room for them.
 
-## 🎯 Projenin Amacı ve Çalışma Mantığı
+Everything runs on a local GPU, so video and audio never leave the machine.
 
-Sistem, kamera görüntülerini gerçek zamanlı işleyerek toplantı odasındaki insanları tespit eder ve odanın doluluk durumunu belirler:
+## Status
 
-* **Donanım Kıyaslaması (CPU vs. GPU):** Kullanıcı arayüzü üzerinden işlem yükü anlık olarak **CPU (`yolov8n.pt`)** veya **GPU (`yolov8n.engine` - TensorRT)** üzerine aktarılabilir. Her bir kare (frame) için modelin karar verme süresi milisaniye (`ms`) cinsinden ekrana yansıtılarak donanım hızlandırmanın etkisi canlı olarak gözlemlenir.
-* **Akıllı Durum Yönetimi:** Anlık yanlış algılamaları önlemek için 3 saniyelik bir zamanlayıcı (debounce) mekanizması bulunur. Odada 3 saniye boyunca insan algılanırsa durum **"Oda Müsait Değil"**, kimse algılanmazsa **"Oda Müsait"** olarak güncellenir.
+- ✅ Person detection over RTSP, room state machine, Google Calendar + Slack integration
+- ✅ Turkish text-to-speech (Piper)
+- 🔄 Listening to the answer: VAD → speech-to-text → LLM agent that makes the booking
+- Planned: face recognition, forgotten-item detection with a VLM, Docker + dashboard
 
----
+## How it works
 
-## 🔮 Gelecek Vizyonu ve Geliştirme Planları
+```
+camera → MediaMTX (RTSP) → YOLO person detection ─┐
+Google Calendar ──────────────────────────────────┼─► state machine ─► Slack DM / spoken question / release room
+Slack button clicks ──────────────────────────────┘
+```
 
-Bu temel prototip, ilerleyen aşamalarda çok modüllü (Multimodal) bir akıllı ofis asistanına dönüştürülmek üzere tasarlanmıştır:
+- All rules live in a small state machine in `core/`. It has no I/O, so every rule is unit tested.
+- Calendar, Slack and voice sit behind simple interfaces (ports & adapters), each with a mock for tests.
+- An LLM will only be used where language is involved, not for the core decisions.
 
-* **Sesli Etkileşim ve LLM Entegrasyonu:** Odada 3 saniye boyunca bir kişi tespit edildiğinde sistem sesli olarak *"Oda sizin için rezerve edilsin mi?"* sorusunu yöneltecektir. Kullanıcının verdiği sesli yanıt (Örn: *"Evet, 1 saatliğine rezerve et"*) Büyük Dil Modeli (LLM) tarafından işlenerek anlamlandırılacaktır.
-* **Yüz Tanıma (Face Recognition) ile Kimlik Doğrulama:** Rezervasyon onaylandığında yüz tanıma algoritması devreye girerek içerideki kişinin kim olduğunu tespit edecek ve odayı doğrudan o personelin adına, istenen süre boyunca sistemde rezerve edecektir.
-* **Sesli Çıkış Komutu:** Toplantı planlanandan erken bittiğinde, kullanıcı odadan çıkarken sisteme seslenerek rezervasyonu sonlandırabilecek ve odayı anında tekrar **"Oda Müsait"** durumuna çekebilecektir.
+**Stack:** Python 3.11, YOLOv8 (Ultralytics), OpenCV, MediaMTX, Slack Bolt, Google Calendar API, Piper TTS. Planned: silero-vad, faster-whisper, Ollama (Qwen), InsightFace.
 
----
+## Quick start
 
-## 🛠️ Kullanılan Teknolojiler
+```bash
+conda create -n ghost-meeting python=3.11 && conda activate ghost-meeting
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+pip install -e ".[dev]"
+pytest
+```
 
-* **Model & Optimizasyon:** YOLOv8n (Ultralytics), NVIDIA TensorRT, CUDA
-* **Görüntü İşleme:** OpenCV, PyAV
-* **Arayüz & Canlı Akış:** Streamlit, Streamlit-WebRTC
+Start an RTSP stream at `rtsp://localhost:8554/room1` (e.g. MediaMTX + ffmpeg), then:
 
----
+```bash
+python scripts/run_room.py --scenario 1    # fake calendar: booked meeting, nobody shows up
+python scripts/run_room.py --scenario 2 --voice    # someone sits in a free room
+python scripts/run_room.py --google --slack <MEMBER_ID> --organizer <email>    # real integrations
+```
 
-## 🚀 Kurulum ve Çalıştırma
+The real integrations need Slack tokens in `.env` (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) and a Google OAuth client in `secrets/credentials.json` (log in once with `scripts/google_login.py`). The Turkish Piper voice (`tr_TR-dfki-medium`) goes in `models/tts/`.
 
-Model ağırlık dosyaları (`.pt` ve `.engine`) boyutları nedeniyle bu repoya dahil edilmemiştir. Projeyi yerel ortamınızda çalıştırmak için:
+## Privacy
 
-1. **Gerekli kütüphaneleri yükleyin:**
-   ```bash
-   pip install -r requirements.txt
-
-2. **Model dosyalarını hazırlayın:**
-
-    CPU testi için standart yolov8n.pt modelini, GPU testi için ise TensorRT formatına dönüştürülmüş yolov8n.engine dosyasını ana dizine ekleyin.
-
-3. **Uygulamayı başlatın:**
-    ```bash
-    streamlit run app.py
+Video and audio are processed only locally. Face data will be stored only with explicit consent. See [PRIVACY.md](PRIVACY.md).
