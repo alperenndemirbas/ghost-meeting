@@ -11,3 +11,4 @@ models/
 *.egg-info/
 CLAUDE.md
 PLAN.md
+data/
