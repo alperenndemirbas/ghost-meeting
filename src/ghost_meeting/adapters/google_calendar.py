@@ -86,6 +86,33 @@ class GoogleCalendar:
             sendUpdates="all",
         ).execute()
 
+    def create_meeting(
+        self, room_id: str, start: datetime, end: datetime, title: str
+    ) -> Meeting:
+        """Book the room in its own calendar; the room account becomes the organizer."""
+        body = {
+            "summary": title,
+            "description": "Ghost Meeting: odadaki kişi sesli olarak ayırdı.",
+            "start": {"dateTime": self._to_aware(start).isoformat()},
+            "end": {"dateTime": self._to_aware(end).isoformat()},
+        }
+        event = self._service.events().insert(
+            calendarId=self._calendar_ids[room_id], body=body
+        ).execute()
+        return Meeting(
+            meeting_id=event["id"],
+            room_id=room_id,
+            organizer=event["organizer"]["email"],
+            start=start,
+            end=end,
+        )
+
+    def _to_aware(self, local: datetime) -> datetime:
+        """The reverse of _to_local: naive room time -> time with its zone attached."""
+        if self._tz is None:
+            return local.astimezone()  # the machine's own zone
+        return local.replace(tzinfo=self._tz)
+
     def _to_local(self, iso_time: str) -> datetime:
         """Google sends '...+03:00'; the core uses naive local time (datetime.now())."""
         return datetime.fromisoformat(iso_time).astimezone(self._tz).replace(tzinfo=None)

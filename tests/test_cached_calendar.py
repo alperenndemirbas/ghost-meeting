@@ -69,6 +69,14 @@ def test_cancel_goes_to_the_source_and_the_next_read_is_fresh():
     assert inner.reads == 2
 
 
+def test_create_goes_to_the_source_and_the_next_read_is_fresh():
+    cached, inner, _ = make_cached()
+    cached.meetings_for("room1")
+    created = cached.create_meeting("room1", T0, T0 + timedelta(hours=1), "Anlık")
+    assert created in cached.meetings_for("room1")
+    assert inner.reads == 2
+
+
 def test_cached_calendar_fits_the_port():
     cached: CalendarProvider = make_cached()[0]
     assert cached is not None

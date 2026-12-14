@@ -22,6 +22,7 @@ class FakeEvents:
         self.list_calls: list[dict] = []
         self.deleted: list[dict] = []
         self.patched: list[dict] = []
+        self.inserted: list[dict] = []
 
     def list(self, **kwargs) -> FakeRequest:
         self.list_calls.append(kwargs)
@@ -37,6 +38,13 @@ class FakeEvents:
     def delete(self, **kwargs) -> FakeRequest:
         self.deleted.append(kwargs)
         return FakeRequest({})
+
+    def insert(self, **kwargs) -> FakeRequest:
+        self.inserted.append(kwargs)
+        # Google answers with the stored event: an id plus the room as organizer.
+        return FakeRequest(
+            {"id": "new1", "organizer": {"email": "oda1@gmail.com", "self": True}, **kwargs["body"]}
+        )
 
 
 class FakeService:
@@ -125,6 +133,21 @@ def test_cancel_deletes_when_the_room_organized_the_event():
     events = service.events()
     assert events.deleted == [{"calendarId": "oda1@gmail.com", "eventId": "own"}]
     assert events.patched == []
+
+
+def test_create_meeting_inserts_an_event_in_the_rooms_calendar():
+    calendar, service = make_calendar([])
+    start, end = datetime(2026, 1, 1, 14, 0), datetime(2026, 1, 1, 15, 0)
+
+    meeting = calendar.create_meeting("room1", start, end, "Anlık rezervasyon")
+
+    [call] = service.events().inserted
+    assert call["calendarId"] == "oda1@gmail.com"
+    assert call["body"]["summary"] == "Anlık rezervasyon"
+    # Naive local time goes out with the room's zone attached.
+    assert call["body"]["start"]["dateTime"] == "2026-01-01T14:00:00+03:00"
+    assert call["body"]["end"]["dateTime"] == "2026-01-01T15:00:00+03:00"
+    assert meeting == Meeting("new1", "room1", "oda1@gmail.com", start, end)
 
 
 def test_google_calendar_fits_the_port():

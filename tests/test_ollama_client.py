@@ -1,0 +1,66 @@
+from ghost_meeting.agent.llm import LlmClient, LlmReply, OllamaClient
+
+SCHEMA = {"type": "object", "properties": {"decision": {"type": "string"}}}
+
+
+class FakePost:
+    """Stands in for the HTTP call: records the request, returns a canned answer."""
+
+    def __init__(self, answer: dict):
+        self.answer = answer
+        self.requests: list[tuple[str, dict]] = []
+
+    def __call__(self, url: str, body: dict) -> dict:
+        self.requests.append((url, body))
+        return self.answer
+
+
+def text_answer(content: str) -> dict:
+    return {"message": {"role": "assistant", "content": content}}
+
+
+def chat_with(content: str) -> LlmReply:
+    return OllamaClient("gemma4", post=FakePost(text_answer(content))).chat([], SCHEMA)
+
+
+def test_json_answer_is_parsed():
+    reply = chat_with('{"decision": "reserve", "duration_minutes": 30}')
+    assert reply.data == {"decision": "reserve", "duration_minutes": 30}
+    assert reply.text == '{"decision": "reserve", "duration_minutes": 30}'
+
+
+def test_answer_that_is_not_json_gives_no_data():
+    assert chat_with("Ne kadar süre?").data is None
+
+
+def test_json_that_is_not_an_object_gives_no_data():
+    assert chat_with('["reserve", 30]').data is None
+
+
+def test_request_sends_the_schema_and_asks_for_a_deterministic_answer():
+    post = FakePost(text_answer("{}"))
+    messages = [{"role": "user", "content": "Evet"}]
+    OllamaClient("gemma4", host="http://localhost:11434", post=post).chat(messages, SCHEMA)
+
+    url, body = post.requests[0]
+    assert url == "http://localhost:11434/api/chat"
+    assert body["model"] == "gemma4"
+    assert body["messages"] == messages
+    assert body["format"] == SCHEMA  # the model can only write text that fits it
+    assert "tools" not in body
+    assert body["stream"] is False
+    assert body["think"] is False  # thinking makes it slower and adds nothing here
+    assert body["options"]["temperature"] == 0  # same answer every time
+
+
+def test_warm_up_loads_the_model_without_asking_anything():
+    post = FakePost({})
+    OllamaClient("gemma4", post=post).warm_up()
+    url, body = post.requests[0]
+    assert url.endswith("/api/chat")
+    assert body["model"] == "gemma4" and body["messages"] == []
+
+
+def test_ollama_client_fits_the_port():
+    client: LlmClient = OllamaClient("gemma4", post=FakePost(text_answer("{}")))
+    assert client is not None

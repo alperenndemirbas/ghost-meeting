@@ -1,5 +1,8 @@
 """Fake adapters for development and tests: no network, fully controllable."""
 
+from datetime import datetime
+
+from ghost_meeting.agent.reservation import QUESTION
 from ghost_meeting.core.actions import AskToReserve, NotifyOrganizer
 from ghost_meeting.core.ports import Meeting
 
@@ -23,7 +26,7 @@ class MockPrompter:
 
     def ask_to_reserve(self, action: AskToReserve) -> None:
         self.asked.append(action)
-        print(f"[MockPrompter] ({action.room_id}) Odayı sizin için ayıralım mı?")
+        print(f"[MockPrompter] ({action.room_id}) {QUESTION}")
 
 
 class MockCalendar:
@@ -31,6 +34,7 @@ class MockCalendar:
 
     def __init__(self) -> None:
         self._meetings: list[Meeting] = []
+        self._created = 0
 
     def add_meeting(self, meeting: Meeting) -> None:
         self._meetings.append(meeting)
@@ -43,3 +47,12 @@ class MockCalendar:
             m for m in self._meetings
             if not (m.room_id == room_id and m.meeting_id == meeting_id)
         ]
+
+    def create_meeting(
+        self, room_id: str, start: datetime, end: datetime, title: str
+    ) -> Meeting:
+        self._created += 1
+        meeting = Meeting(f"created-{self._created}", room_id, room_id, start, end)
+        self._meetings.append(meeting)
+        print(f"[MockCalendar] ({room_id}) {title}: {start:%H:%M}-{end:%H:%M}")
+        return meeting

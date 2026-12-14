@@ -1,10 +1,16 @@
-"""Reads the microphone as a never-ending series of fixed-size audio chunks.
+"""Reads live audio as a never-ending series of fixed-size chunks.
 
-Uses PulseAudio's `parec` command (WSLg provides PulseAudio), so no audio
-library is needed: parec writes raw 16-bit samples to its stdout, we read them.
+Two sources, same output (16 kHz mono 16-bit samples on a pipe):
+- microphone_chunks: this computer's microphone, through PulseAudio's `parec`
+  (WSLg provides PulseAudio).
+- stream_audio_chunks: the sound track of the camera stream (the phone's own
+  microphone, sent by Larix through MediaMTX), decoded by ffmpeg.
+No audio library is needed: the command writes raw samples, we read them.
 """
 
 import subprocess
+import sys
+import threading
 from collections.abc import Iterator
 from typing import BinaryIO
 
@@ -49,9 +55,63 @@ def microphone_chunks(device: str | None = None) -> Iterator[np.ndarray]:
     ]
     if device:
         command.append(f"--device={device}")
-    process = subprocess.Popen(command, stdout=subprocess.PIPE)
+    yield from _chunks_from(command)
+
+
+def ffmpeg_audio_command(source: str) -> list[str]:
+    """ffmpeg reads `source` (an RTSP url or a file) and writes only its sound,
+    resampled to what the VAD wants, as raw samples to stdout ("-")."""
+    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
+    if source.startswith("rtsp://"):
+        command += ["-rtsp_transport", "tcp"]  # same as OpenCV's video connection
+        command += ["-fflags", "nobuffer"]  # live: hand audio over as soon as it arrives
+    command += ["-i", source]
+    command += ["-vn"]  # drop the video, we only want the sound
+    command += ["-ac", "1", "-ar", str(SAMPLE_RATE)]  # mono, 16 kHz
+    command += ["-f", "s16le", "-"]  # raw 16-bit little-endian samples to stdout
+    return command
+
+
+def stream_audio_chunks(source: str) -> Iterator[np.ndarray]:
+    """Yields 32 ms chunks from the stream's sound track until stopped.
+
+    Connecting to the stream takes a moment, so it is opened when listening
+    starts (right after the question is spoken), like the microphone.
+    """
+    yield from _chunks_from(ffmpeg_audio_command(source))
+
+
+def _chunks_from(command: list[str]) -> Iterator[np.ndarray]:
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    # The recorder's complaints are collected on the side (so it never blocks on
+    # a full error pipe) and only shown if the audio stopped by itself.
+    complaints: list[bytes] = []
+    collector = threading.Thread(
+        target=lambda: complaints.extend(process.stderr), daemon=True
+    )
+    collector.start()
+    ended_by_itself = False
     try:
         yield from read_chunks(process.stdout)
+        ended_by_itself = True  # stream gone, MediaMTX down, no microphone, ...
     finally:
-        process.terminate()
+        _stop(process)
+        collector.join(timeout=2)
+        if ended_by_itself and complaints:
+            sys.stderr.write(b"".join(complaints).decode(errors="replace"))
+
+
+def _stop(process: subprocess.Popen) -> None:
+    """Stop the recorder as soon as the caller is done listening.
+
+    Order matters: once we stop reading, the pipe fills up and the recorder
+    blocks on writing, deaf to the stop signal. Closing our end of the pipe
+    makes that write fail, so it exits; waiting first would hang forever.
+    """
+    process.terminate()
+    process.stdout.close()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()  # last resort
         process.wait()

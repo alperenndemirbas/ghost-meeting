@@ -47,6 +47,14 @@ def test_mock_calendar_cancel_unknown_meeting_is_harmless():
     assert len(calendar.meetings_for("room1")) == 1
 
 
+def test_mock_calendar_create_adds_a_meeting_with_a_fresh_id():
+    calendar = MockCalendar()
+    first = calendar.create_meeting("room1", T0, T0 + timedelta(hours=1), "Anlık")
+    second = calendar.create_meeting("room1", T0, T0 + timedelta(hours=1), "Anlık")
+    assert first.meeting_id != second.meeting_id
+    assert calendar.meetings_for("room1") == [first, second]
+
+
 def test_mocks_fit_the_ports():
     # Type-checker level check: assigning proves the mocks satisfy the contracts.
     notifier: Notifier = MockNotifier()

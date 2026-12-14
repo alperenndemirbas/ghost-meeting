@@ -1,18 +1,25 @@
 """Live demo: python scripts/run_room.py [rtsp url] [--scenario 1|2] [--slack ID]
-[--google --organizer EMAIL] [--voice] [--tolerance-seconds N]  (q stops)
+[--google --organizer EMAIL] [--voice | --converse] [--tolerance-seconds N]  (q stops)
 
 Scenario 1 (default): a fake meeting starts in 5 seconds with a 20 second tolerance.
 Stay out of the camera's view and the MockNotifier complains about 25 seconds from now.
 Scenario 2: no meeting is booked. Walk into view and stay for 15 seconds, and the
 MockPrompter asks whether to reserve the room.
 --google: use the room account's real Google Calendar (book a meeting there yourself).
+--converse: scenario 2 as a real conversation: the question is spoken, the answer is
+heard (microphone -> VAD -> Whisper), understood (Ollama) and booked in the calendar.
+Every conversation is recorded in data/dialogues/ (answer WAVs + trace.json).
+--audio-from-stream: with --converse, listen through the phone's microphone (the
+stream's sound track) instead of this computer's microphone.
 A debug window shows what the camera sees, with boxes around detected people.
 """
 
 import argparse
 import asyncio
+import functools
 import os
 import sys
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -27,9 +34,22 @@ from ghost_meeting.adapters.google_auth import get_credentials
 from ghost_meeting.adapters.google_calendar import GoogleCalendar
 from ghost_meeting.adapters.mock import MockCalendar, MockNotifier, MockPrompter
 from ghost_meeting.adapters.slack import SlackNotifier, make_click_handler, start_click_listener
-from ghost_meeting.adapters.voice import VoicePrompter, piper_speaker, speak_in_background
+from ghost_meeting.adapters.voice import (
+    VoicePrompter,
+    beeper,
+    piper_speaker,
+    speak_in_background,
+)
+from ghost_meeting.agent.llm import OllamaClient
+from ghost_meeting.agent.reservation import ReservationAgent
+from ghost_meeting.audio.listener import Listener
+from ghost_meeting.audio.microphone import microphone_chunks, stream_audio_chunks
+from ghost_meeting.audio.stt import Transcriber
+from ghost_meeting.audio.vad import SileroVad
 from ghost_meeting.core.ports import CalendarProvider, Meeting, Notifier, Prompter
 from ghost_meeting.core.state_machine import RoomStateMachine
+from ghost_meeting.dialogue import DialoguePrompter, ReservationDialogue
+from ghost_meeting.trace import TraceRecorder
 from ghost_meeting.runner import RoomRunner
 from ghost_meeting.vision.detector import Detection, PersonDetector
 
@@ -38,6 +58,9 @@ ROOM_ID = "room1"
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 SECRETS_DIR = PROJECT_DIR / "secrets"
 VOICE_MODEL = PROJECT_DIR / "models" / "tts" / "tr_TR-dfki-medium.onnx"
+VAD_MODEL = PROJECT_DIR / "models" / "silero_vad.onnx"
+DIALOGUE_DIR = PROJECT_DIR / "data" / "dialogues"  # one folder per conversation
+DEFAULT_LLM = "gemma4-abl-text"
 
 
 GREEN = (0, 255, 0)  # OpenCV colors are BGR, not RGB
@@ -83,6 +106,37 @@ def google_calendar() -> CalendarProvider:
 def voice_prompter() -> Prompter:
     """Speaks the question through the speaker; the camera loop keeps running meanwhile."""
     return VoicePrompter(speak_in_background(piper_speaker(VOICE_MODEL)))
+
+
+def dialogue_prompter(
+    calendar: CalendarProvider, llm_model: str, audio_url: str | None = None
+) -> Prompter:
+    """Loads every model of the conversation once, at start-up.
+
+    The LLM is loaded on a background thread (~20 s) so the camera starts at once.
+    `audio_url` given: listen to that stream's sound track instead of the microphone.
+    """
+    llm = OllamaClient(llm_model)
+    threading.Thread(target=llm.warm_up, daemon=True).start()
+    print("Loading Whisper (speech to text)...")
+    transcriber = Transcriber.load()
+    if audio_url:
+        open_audio = functools.partial(stream_audio_chunks, audio_url)
+        print(f"Listening through the stream's sound: {audio_url}")
+    else:
+        open_audio = microphone_chunks
+        print("Listening through this computer's microphone")
+    listener = Listener(open_audio, SileroVad.load(VAD_MODEL))
+    dialogue = ReservationDialogue(
+        speak=piper_speaker(VOICE_MODEL),  # blocking on purpose: listen only after speaking
+        listen=listener.listen,
+        transcribe=transcriber.transcribe,
+        agent=ReservationAgent(llm),
+        calendar=calendar,
+        start_trace=TraceRecorder(DIALOGUE_DIR).start,
+        beep=beeper(),
+    )
+    return DialoguePrompter(dialogue.run)
 
 
 def build_runner(
@@ -136,6 +190,19 @@ def parse_args() -> argparse.Namespace:
         help="say the reservation question out loud (Piper) instead of printing it",
     )
     parser.add_argument(
+        "--converse", action="store_true",
+        help="ask out loud, listen to the answer, understand it with the LLM and book the room",
+    )
+    parser.add_argument(
+        "--audio-from-stream", action="store_true",
+        help="with --converse: hear the answer through the stream's sound (the phone's "
+        "microphone) instead of this computer's microphone",
+    )
+    parser.add_argument(
+        "--llm-model", default=DEFAULT_LLM, metavar="NAME",
+        help=f"Ollama model for --converse (default: {DEFAULT_LLM})",
+    )
+    parser.add_argument(
         "--tolerance-seconds", type=int, metavar="N",
         help="how long to wait for the organizer (default: 20 with the fake calendar, "
         "the real 10 minutes with --google)",
@@ -143,15 +210,14 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.google and args.slack and not args.organizer:
         parser.error("--google with --slack needs --organizer <e-mail>")
+    if args.audio_from_stream and not args.converse:
+        parser.error("--audio-from-stream only makes sense with --converse")
     return args
 
 
 async def main() -> None:
     args = parse_args()
     url = args.url
-    capture = cv2.VideoCapture(url)
-    if not capture.isOpened():
-        sys.exit(f"Could not open stream: {url}")
     detector = PersonDetector()
 
     if args.google:
@@ -163,7 +229,13 @@ async def main() -> None:
     else:
         tolerance = None if args.google else timedelta(seconds=20)
 
-    prompter = voice_prompter() if args.voice else None
+    if args.converse:
+        audio_url = url if args.audio_from_stream else None
+        prompter = dialogue_prompter(calendar, args.llm_model, audio_url)
+    elif args.voice:
+        prompter = voice_prompter()
+    else:
+        prompter = None
 
     socket = None
     if args.slack:
@@ -177,6 +249,13 @@ async def main() -> None:
         print("Slack listener connected")
     else:
         runner = build_runner(calendar, tolerance=tolerance, prompter=prompter)
+
+    # Connect to the stream only now, right before the loop starts reading:
+    # loading Whisper, the LLM, Google and Slack takes ~20 s, and MediaMTX
+    # drops a reader that does not take its frames for that long.
+    capture = cv2.VideoCapture(url)
+    if not capture.isOpened():
+        sys.exit(f"Could not open stream: {url}")
 
     last_state = None
     try:

@@ -1,5 +1,5 @@
 """Try a Whisper model on saved WAV files:
-python scripts/transcribe_files.py [--model small] [--device cuda] [files...]
+python scripts/transcribe_files.py [--model large-v3-turbo] [--device cuda] [files...]
 
 With no files given, transcribes everything in data/utterances/. Prints the
 text, how long it took and Whisper's no-speech probability for each file,
@@ -26,7 +26,7 @@ def gpu_memory_used_mb() -> int:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("files", nargs="*", type=Path)
-    parser.add_argument("--model", default="small")
+    parser.add_argument("--model", default="large-v3-turbo")
     parser.add_argument("--device", default="cuda", choices=["cuda", "cpu"])
     args = parser.parse_args()
     files = args.files or sorted(Path("data/utterances").glob("*.wav"))

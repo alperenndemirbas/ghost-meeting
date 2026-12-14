@@ -39,6 +39,11 @@ class SpeechSegmenter:
         self._speaking = False
         self._run = 0  # chunks in a row that disagree with the current state
 
+    @property
+    def is_speaking(self) -> bool:
+        """True from the confirmed start of an utterance until it is released."""
+        return self._speaking
+
     def feed(self, prob: float, chunk: np.ndarray) -> np.ndarray | None:
         is_speech = prob >= self._threshold
         if self._speaking:

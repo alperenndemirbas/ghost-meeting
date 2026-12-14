@@ -6,7 +6,6 @@ Stop with Ctrl+C.
 """
 
 import argparse
-import wave
 from datetime import datetime
 from pathlib import Path
 
@@ -15,6 +14,7 @@ import numpy as np
 from ghost_meeting.audio.microphone import microphone_chunks
 from ghost_meeting.audio.segmenter import SpeechSegmenter
 from ghost_meeting.audio.vad import SAMPLE_RATE, SileroVad
+from ghost_meeting.audio.wavfile import write_wav
 
 MODEL = Path("models/silero_vad.onnx")
 OUTPUT_DIR = Path("data/utterances")
@@ -24,12 +24,7 @@ CHUNKS_PER_LINE = 31  # ~1 second
 def save_wav(audio: np.ndarray) -> Path:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     path = OUTPUT_DIR / f"{datetime.now():%Y%m%d_%H%M%S}.wav"
-    pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2")
-    with wave.open(str(path), "wb") as wav_file:
-        wav_file.setnchannels(1)
-        wav_file.setsampwidth(2)
-        wav_file.setframerate(SAMPLE_RATE)
-        wav_file.writeframes(pcm.tobytes())
+    write_wav(path, audio)
     return path
 
 

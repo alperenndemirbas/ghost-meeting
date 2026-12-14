@@ -79,3 +79,12 @@ def test_two_utterances_produce_two_segments():
 def test_threshold_itself_counts_as_speech():
     probs = [0.5] * 3 + [SILENCE] * 4
     assert len(feed(make_segmenter(), probs)) == 1
+
+
+def test_is_speaking_follows_the_state():
+    segmenter = make_segmenter()
+    assert not segmenter.is_speaking
+    feed(segmenter, [SPEECH] * 3)
+    assert segmenter.is_speaking
+    feed(segmenter, [SILENCE] * 4)  # utterance released
+    assert not segmenter.is_speaking
