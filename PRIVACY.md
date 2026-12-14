@@ -5,7 +5,7 @@ Ghost Meeting is a personal, non-commercial project that detects unused ("ghost"
 ## What the app accesses
 
 - **Google Calendar (events only):** the app reads and manages events on one meeting-room calendar so it can tell whether a booked meeting has started, and release or create bookings on request.
-- **Camera and microphone of the room:** images and audio are processed locally on the owner's own machine. They are never uploaded to any external service and are not stored.
+- **Camera and microphone of the room:** images and audio are processed locally on the owner's own machine and are never uploaded to any external service. Video is not stored. When the room asks someone whether to book it, their spoken answer is recorded on the local disk (the audio and its transcript) to improve the system. The speech recognition and the language model both run locally. These recordings can be deleted at any time.
 - **Slack:** the app sends direct messages to meeting organizers and receives their button replies.
 
 ## Face data
