@@ -64,3 +64,30 @@ def test_warm_up_loads_the_model_without_asking_anything():
 def test_ollama_client_fits_the_port():
     client: LlmClient = OllamaClient("gemma4", post=FakePost(text_answer("{}")))
     assert client is not None
+
+
+# --- Where the time goes (live answers sometimes took ~6 s instead of ~2.5 s) ---
+
+
+def test_ollamas_own_timings_are_kept_in_seconds():
+    answer = text_answer("{}") | {
+        "total_duration": 2_600_000_000,  # Ollama reports nanoseconds
+        "load_duration": 50_000_000,
+        "prompt_eval_count": 900,
+        "prompt_eval_duration": 1_800_000_000,
+        "eval_count": 20,
+        "eval_duration": 700_000_000,
+    }
+    reply = OllamaClient("gemma4", post=FakePost(answer)).chat([], SCHEMA)
+    assert reply.timings == {
+        "total": 2.6,
+        "load": 0.05,  # large = the model had to be loaded again
+        "prompt": 1.8,
+        "prompt_tokens": 900,
+        "generate": 0.7,
+        "generated_tokens": 20,
+    }
+
+
+def test_answer_without_timings_gives_none():
+    assert chat_with("{}").timings is None

@@ -134,6 +134,42 @@ def test_meeting_starting_while_occupied_moves_to_in_progress():
     assert machine.handle(tick(40)) == []
 
 
+def meeting_ended(minutes: float) -> MeetingEnded:
+    return MeetingEnded(room_id="room1", timestamp=at(minutes), meeting_id="m1")
+
+
+def test_people_still_inside_when_meeting_ends_are_asked_after_dwell():
+    # Nobody walks in after the meeting, so no new RoomOccupied event comes;
+    # the dwell time counts from the end of the meeting.
+    machine = RoomStateMachine("room1", dwell=timedelta(minutes=2))
+    machine.handle(meeting_started())
+    machine.handle(occupied(1))
+    machine.handle(meeting_ended(30))
+    assert machine.state == RoomState.OCCUPIED_NO_MEETING
+    assert machine.handle(tick(31.9)) == []
+    assert machine.handle(tick(32)) == [AskToReserve("room1")]
+
+
+def test_people_leaving_soon_after_meeting_end_are_not_asked():
+    machine = RoomStateMachine("room1", dwell=timedelta(minutes=2))
+    machine.handle(meeting_started())
+    machine.handle(occupied(1))
+    machine.handle(meeting_ended(30))
+    machine.handle(vacated(31))
+    assert machine.state == RoomState.IDLE
+    assert machine.handle(tick(35)) == []
+
+
+def test_visitor_asked_before_a_meeting_is_asked_again_after_it():
+    # The question asked before the meeting belongs to an earlier visit.
+    machine = RoomStateMachine("room1", dwell=timedelta(minutes=2))
+    machine.handle(occupied(-10))
+    machine.handle(tick(-8))
+    machine.handle(meeting_started())
+    machine.handle(meeting_ended(30))
+    assert machine.handle(tick(32)) == [AskToReserve("room1")]
+
+
 def test_never_asks_while_a_meeting_is_in_progress():
     machine = RoomStateMachine("room1", dwell=timedelta(minutes=2))
     machine.handle(meeting_started())

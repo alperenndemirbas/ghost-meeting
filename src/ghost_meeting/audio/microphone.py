@@ -72,6 +72,33 @@ def ffmpeg_audio_command(source: str) -> list[str]:
     return command
 
 
+def ffprobe_tracks_command(source: str) -> list[str]:
+    """ffprobe prints the type of each track in `source` (video / audio), one per line."""
+    command = ["ffprobe", "-v", "error"]
+    if source.startswith("rtsp://"):
+        command += ["-rtsp_transport", "tcp"]
+    command += ["-show_entries", "stream=codec_type", "-of", "csv=p=0", source]
+    return command
+
+
+def stream_has_audio(source: str, timeout: float = 15) -> bool:
+    """Whether `source` carries a sound track (Larix sends none if its sound is off).
+
+    Without one, ffmpeg would exit at once on every question and each answer
+    would look like silence ("no_answer"); checking once at start-up says why.
+    Raises RuntimeError if the source cannot be opened at all.
+    """
+    try:
+        result = subprocess.run(
+            ffprobe_tracks_command(source), capture_output=True, text=True, timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"ffprobe got no answer from {source} in {timeout:.0f} s")
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or f"ffprobe could not open {source}")
+    return "audio" in result.stdout.split()
+
+
 def stream_audio_chunks(source: str) -> Iterator[np.ndarray]:
     """Yields 32 ms chunks from the stream's sound track until stopped.
 

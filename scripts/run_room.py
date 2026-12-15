@@ -1,11 +1,14 @@
 """Live demo: python scripts/run_room.py [rtsp url] [--scenario 1|2] [--slack ID]
-[--google --organizer EMAIL] [--voice | --converse] [--tolerance-seconds N]  (q stops)
+[--google --organizer EMAIL] [--voice | --converse] [--tolerance-seconds N]
+[--dwell-seconds N]  (q stops)
 
 Scenario 1 (default): a fake meeting starts in 5 seconds with a 20 second tolerance.
 Stay out of the camera's view and the MockNotifier complains about 25 seconds from now.
 Scenario 2: no meeting is booked. Walk into view and stay for 15 seconds, and the
 MockPrompter asks whether to reserve the room.
 --google: use the room account's real Google Calendar (book a meeting there yourself).
+With --google the real waiting times apply (10 min tolerance, 2 min dwell) unless
+--tolerance-seconds / --dwell-seconds say otherwise.
 --converse: scenario 2 as a real conversation: the question is spoken, the answer is
 heard (microphone -> VAD -> Whisper), understood (Ollama) and booked in the calendar.
 Every conversation is recorded in data/dialogues/ (answer WAVs + trace.json).
@@ -43,7 +46,11 @@ from ghost_meeting.adapters.voice import (
 from ghost_meeting.agent.llm import OllamaClient
 from ghost_meeting.agent.reservation import ReservationAgent
 from ghost_meeting.audio.listener import Listener
-from ghost_meeting.audio.microphone import microphone_chunks, stream_audio_chunks
+from ghost_meeting.audio.microphone import (
+    microphone_chunks,
+    stream_audio_chunks,
+    stream_has_audio,
+)
 from ghost_meeting.audio.stt import Transcriber
 from ghost_meeting.audio.vad import SileroVad
 from ghost_meeting.core.ports import CalendarProvider, Meeting, Notifier, Prompter
@@ -144,10 +151,15 @@ def build_runner(
     notifier: Notifier | None = None,
     tolerance: timedelta | None = None,
     prompter: Prompter | None = None,
+    dwell: timedelta | None = None,
 ) -> RoomRunner:
-    """`tolerance` None keeps the state machine's real default (10 min)."""
-    options = {} if tolerance is None else {"tolerance": tolerance}
-    machine = RoomStateMachine(ROOM_ID, dwell=timedelta(seconds=15), **options)
+    """`tolerance` / `dwell` None keep the state machine's real defaults (10 min / 2 min)."""
+    options = {}
+    if tolerance is not None:
+        options["tolerance"] = tolerance
+    if dwell is not None:
+        options["dwell"] = dwell
+    machine = RoomStateMachine(ROOM_ID, **options)
     return RoomRunner(
         ROOM_ID,
         calendar,
@@ -207,6 +219,11 @@ def parse_args() -> argparse.Namespace:
         help="how long to wait for the organizer (default: 20 with the fake calendar, "
         "the real 10 minutes with --google)",
     )
+    parser.add_argument(
+        "--dwell-seconds", type=int, metavar="N",
+        help="how long someone stays in an unbooked room before being asked (default: "
+        "15 with the fake calendar, the real 2 minutes with --google)",
+    )
     args = parser.parse_args()
     if args.google and args.slack and not args.organizer:
         parser.error("--google with --slack needs --organizer <e-mail>")
@@ -215,9 +232,26 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
+def check_stream_sound(url: str) -> None:
+    """Stops at start-up if the answers could never be heard (before ~20 s of loading)."""
+    try:
+        has_audio = stream_has_audio(url)
+    except RuntimeError as error:
+        sys.exit(f"Could not check the stream's sound ({url}):\n{error}")
+    if not has_audio:
+        sys.exit(
+            f"The stream has no sound track: {url}\n"
+            "Turn the sound on in Larix (MediaMTX should say '2 tracks'), "
+            "or drop --audio-from-stream to use this computer's microphone."
+        )
+    print("The stream has a sound track")
+
+
 async def main() -> None:
     args = parse_args()
     url = args.url
+    if args.audio_from_stream:
+        check_stream_sound(url)
     detector = PersonDetector()
 
     if args.google:
@@ -228,6 +262,10 @@ async def main() -> None:
         tolerance = timedelta(seconds=args.tolerance_seconds)
     else:
         tolerance = None if args.google else timedelta(seconds=20)
+    if args.dwell_seconds is not None:
+        dwell = timedelta(seconds=args.dwell_seconds)
+    else:
+        dwell = None if args.google else timedelta(seconds=15)
 
     if args.converse:
         audio_url = url if args.audio_from_stream else None
@@ -241,14 +279,14 @@ async def main() -> None:
     if args.slack:
         organizer = args.organizer or "ahmet"  # "ahmet" is the fake calendar's organizer
         notifier, bot_token, app_token = connect_slack(args.slack, organizer)
-        runner = build_runner(calendar, notifier, tolerance, prompter)
+        runner = build_runner(calendar, notifier, tolerance, prompter, dwell)
         # Clicks arrive on Bolt's thread and land in the runner's mailbox.
         socket = start_click_listener(
             bot_token, app_token, make_click_handler(ROOM_ID, runner.submit)
         )
         print("Slack listener connected")
     else:
-        runner = build_runner(calendar, tolerance=tolerance, prompter=prompter)
+        runner = build_runner(calendar, tolerance=tolerance, prompter=prompter, dwell=dwell)
 
     # Connect to the stream only now, right before the loop starts reading:
     # loading Whisper, the LLM, Google and Slack takes ~20 s, and MediaMTX

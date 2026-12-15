@@ -1,5 +1,6 @@
 import io
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -11,8 +12,10 @@ import pytest
 from ghost_meeting.audio.microphone import (
     _chunks_from,
     ffmpeg_audio_command,
+    ffprobe_tracks_command,
     read_chunks,
     stream_audio_chunks,
+    stream_has_audio,
 )
 from ghost_meeting.audio.wavfile import write_wav
 
@@ -87,6 +90,47 @@ def test_real_ffmpeg_turns_a_file_into_our_chunks(tmp_path):
     assert len(chunks) == 16_000 // 512  # 31 full chunks of 32 ms
     assert all(c.shape == (512,) and c.dtype == np.float32 for c in chunks)
     assert 0.4 < max(float(np.abs(c).max()) for c in chunks) < 0.6
+
+
+# --- Checking at start-up that the stream has sound at all (Larix sound off) ---
+
+
+def test_ffprobe_lists_the_track_types_of_an_rtsp_stream_over_tcp():
+    command = ffprobe_tracks_command("rtsp://localhost:8554/live/room1")
+    assert command[0] == "ffprobe"
+    assert command[command.index("-rtsp_transport") + 1] == "tcp"
+    assert command[command.index("-show_entries") + 1] == "stream=codec_type"
+    assert command[-1] == "rtsp://localhost:8554/live/room1"
+
+
+needs_ffmpeg = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="ffmpeg/ffprobe not installed",
+)
+
+
+@needs_ffmpeg
+def test_a_source_with_a_sound_track_has_audio(tmp_path):
+    path = tmp_path / "tone.wav"
+    write_wav(path, np.zeros(16_000, dtype=np.float32))
+    assert stream_has_audio(str(path)) is True
+
+
+@needs_ffmpeg
+def test_a_video_without_sound_has_no_audio(tmp_path):
+    path = tmp_path / "silent_video.mp4"
+    subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64",
+         "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )
+    assert stream_has_audio(str(path)) is False
+
+
+@needs_ffmpeg
+def test_an_unreachable_source_is_an_error_not_a_silent_stream(tmp_path):
+    with pytest.raises(RuntimeError):
+        stream_has_audio(str(tmp_path / "missing.mp4"))
 
 
 # A recorder that keeps writing and ignores the polite stop signal, like ffmpeg

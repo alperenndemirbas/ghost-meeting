@@ -50,6 +50,9 @@ class DialogueTrace:
         )
 
     def llm(self, attempt: int, reply: LlmReply, decision: object, took: float) -> None:
+        details = {}
+        if reply.timings:
+            details["ollama"] = reply.timings  # load vs prompt vs generate: why it was slow
         self.note(
             "llm",
             attempt=attempt,
@@ -57,6 +60,7 @@ class DialogueTrace:
             text=reply.text,
             decision=repr(decision),
             took=round(took, 2),
+            **details,
         )
 
     def note(self, step: str, **details) -> None:

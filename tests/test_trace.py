@@ -83,3 +83,14 @@ def test_turkish_text_stays_readable_in_the_file(tmp_path):
     trace = TraceRecorder(tmp_path, clock=Clock()).start("room1")
     trace.said("Odayı ayıralım mı?")
     assert "Odayı ayıralım mı?" in (trace.folder / "trace.json").read_text(encoding="utf-8")
+
+
+def test_llm_step_keeps_ollamas_timings_when_there_are_some(tmp_path):
+    trace = TraceRecorder(tmp_path, clock=Clock()).start("room1")
+    timings = {"total": 2.6, "load": 0.05, "prompt": 1.8}
+    trace.llm(1, LlmReply(text="{}", data={}, timings=timings), Reserve(30), took=2.7)
+    trace.llm(2, LlmReply(text="{}", data={}), Reserve(30), took=2.7)
+
+    first, second = read_json(trace.folder)["steps"]
+    assert first["ollama"] == timings
+    assert "ollama" not in second

@@ -22,6 +22,8 @@ KEEP_ALIVE = "30m"
 class LlmReply:
     text: str  # exactly what the model wrote
     data: dict | None  # the text read as a JSON object; None if it was not one
+    # Where the time went, as Ollama measured it (seconds and token counts); None if unknown.
+    timings: dict | None = None
 
 
 class LlmClient(Protocol):
@@ -62,13 +64,33 @@ class OllamaClient:
             },
         )
         text = answer.get("message", {}).get("content", "")
-        return LlmReply(text, _json_object(text))
+        return LlmReply(text, _json_object(text), _timings(answer))
 
     def warm_up(self) -> None:
         """Load the model into memory without asking anything (empty conversation)."""
         self._post(
             self._url, {"model": self._model, "messages": [], "keep_alive": KEEP_ALIVE}
         )
+
+
+# Ollama's names (durations in nanoseconds) -> our names in the trace.
+_TIMING_FIELDS = {
+    "total_duration": "total",
+    "load_duration": "load",  # large = the model had to be loaded again
+    "prompt_eval_duration": "prompt",  # reading our prompt
+    "prompt_eval_count": "prompt_tokens",
+    "eval_duration": "generate",  # writing the answer
+    "eval_count": "generated_tokens",
+}
+
+
+def _timings(answer: dict) -> dict | None:
+    timings = {}
+    for ollama_name, our_name in _TIMING_FIELDS.items():
+        if ollama_name in answer:
+            value = answer[ollama_name]
+            timings[our_name] = round(value / 1e9, 2) if ollama_name.endswith("duration") else value
+    return timings or None
 
 
 def _json_object(text: str) -> dict | None:

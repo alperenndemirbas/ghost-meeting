@@ -103,6 +103,12 @@ class RoomStateMachine:
         if self._meeting and event.meeting_id == self._meeting.meeting_id:
             self._meeting = None
             self.state = RoomState.IDLE
+            if self._occupied:
+                # No RoomOccupied event comes for people who are already
+                # inside, so their visit starts now, at the meeting's end.
+                self.state = RoomState.OCCUPIED_NO_MEETING
+                self._occupied_since = event.timestamp
+                self._asked = False
         return []
 
     def _on_organizer_replied(self, event: OrganizerReplied) -> list[Action]:

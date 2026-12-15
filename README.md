@@ -5,7 +5,7 @@ An edge-AI agent that frees up **ghost bookings**: meeting rooms that are reserv
 A camera watches the room and compares what it sees with the room's calendar:
 
 - **Booked but empty:** after 10 minutes, the organizer gets a Slack message with "I'm coming" / "Cancel" buttons. If they cancel or don't answer, the room is released in Google Calendar.
-- **Occupied but not booked:** the room asks out loud, in Turkish, *"Odayı sizin adınıza rezerve edeyim mi?"*, understands the spoken answer and books the room.
+- **Occupied but not booked:** once someone has stayed for a short while (so people just passing by are ignored), the room asks out loud, in Turkish, *"Odayı sizin adınıza rezerve edeyim mi?"*, understands the spoken answer and books the room.
 
 Everything runs on a local GPU (a 4 GB laptop card), so video and audio never leave the machine.
 
@@ -61,7 +61,7 @@ Models (not in the repo):
 - **Piper voice** `tr_TR-dfki-medium` (`.onnx` + `.onnx.json`) → `models/tts/`
 - **silero-vad** `silero_vad.onnx` from the [silero-vad repo](https://github.com/snakers4/silero-vad) → `models/`
 - **Whisper large-v3-turbo** is downloaded by faster-whisper on first use (1.6 GB). If the download hangs, set `HF_HUB_DISABLE_XET=1`.
-- **Ollama** with a Gemma model, chosen with `--llm-model`
+- **Ollama** with a Gemma model, chosen with `--llm-model`. The default, `gemma4-abl-text`, is a local model name (an abliterated 7.5B Gemma 4); with another model, check it first with `scripts/try_agent.py`
 
 On WSL2, faster-whisper may not find `libcublas.so.12`: add torch's `site-packages/nvidia/cublas/lib` and `nvidia/cudnn/lib` to `LD_LIBRARY_PATH` (e.g. with `conda env config vars set`).
 
@@ -74,7 +74,9 @@ python scripts/run_room.py --google --slack <MEMBER_ID> --organizer <email>    #
 python scripts/run_room.py <rtsp url> --google --converse --audio-from-stream    # full spoken dialogue
 ```
 
-`--converse` listens through the computer's microphone, or with `--audio-from-stream` through the stream's sound track (the phone's microphone).
+`--converse` listens through the computer's microphone, or with `--audio-from-stream` through the stream's sound track (the phone's microphone); it first checks that the stream has a sound track at all.
+
+With `--google` the real waiting times apply: 10 minutes before the organizer is asked, 2 minutes in a free room before the question. Shorten them for a demo with `--tolerance-seconds N` and `--dwell-seconds N`.
 
 The real integrations need Slack tokens in `.env` (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) and a Google OAuth client in `secrets/credentials.json` (log in once with `scripts/google_login.py`).
 
