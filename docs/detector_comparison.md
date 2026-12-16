@@ -1,0 +1,70 @@
+# Person detector comparison: YOLOv8n vs YOLO26n
+
+Measured on 2026-12-16 with `scripts/evaluate_detectors.py`.
+Results hold **for this room and these conditions**: a small, single-room test set.
+
+## Test set
+- 281 frames (1 fps) from two videos of one room: *bright* (190 frames) and *dim* (91 frames).
+  The *dim* video is only slightly darker, not a real low-light test.
+- 393 person boxes, 35 frames with nobody in them.
+- Pre-labeled by RT-DETR-x (a different architecture), every frame corrected by hand,
+  following [labeling_rules.md](labeling_rules.md).
+- Frames are 1920×1080; the live stream is 1280×720. YOLO resizes both to 640, so accuracy
+  should carry over (speed does not, see the speed test).
+
+## Two levels of accuracy
+- **Model level:** mAP from `model.val()`, averaged over all confidence thresholds.
+- **Room level:** the live `PersonDetector` at its 0.4 threshold, per frame. This is what
+  the state machine sees. "Room seen empty" means people were present but no box came out;
+  "empty room seen occupied" means a box came out in a frame with nobody in it.
+
+## Results (all 281 frames)
+
+| | YOLOv8n | YOLO26n |
+|---|---:|---:|
+| mAP@0.5 | 0.949 | **0.964** |
+| mAP@0.5:0.95 | 0.886 | **0.903** |
+| Precision @ 0.4 | 0.867 | **0.949** |
+| Recall @ 0.4 | 0.931 | **0.952** |
+| Exact people count | 76.9 % | **89.7 %** |
+| Occupied / empty correct | 92.9 % | **96.8 %** |
+| Room seen empty (of 246 occupied frames) | 9 | **6** |
+| Empty room seen occupied (of 35 empty frames) | 11 (31 %) | **3 (9 %)** |
+| Frames over-counted | 47 | **15** |
+| Frames under-counted | 18 | **14** |
+
+By lighting:
+
+| | YOLOv8n bright | YOLO26n bright | YOLOv8n dim | YOLO26n dim |
+|---|---:|---:|---:|---:|
+| mAP@0.5 | 0.928 | 0.946 | 0.987 | 0.990 |
+| mAP@0.5:0.95 | 0.848 | 0.872 | 0.959 | 0.956 |
+| Precision @ 0.4 | 0.853 | 0.933 | 0.893 | 0.979 |
+| Recall @ 0.4 | 0.910 | 0.926 | 0.971 | 1.000 |
+| Occupied / empty correct | 93.2 % | 95.3 % | 92.3 % | 100 % |
+
+## What the errors are
+- **YOLOv8n sees jackets on chairs as people** (conf 0.44–0.52), and a coat hanging in the
+  corridor. This is the costly error for the room: a jacket does not move, so the debounce
+  will not filter it, and a booked but empty room would look used, so the ghost booking
+  would never be caught. YOLO26n made far fewer of these (3 of 35 empty frames vs 11).
+- **Both models miss people far away at the door**, partly hidden by laundry hanging from the
+  ceiling (`bright_0024`–`0027`, `0055`). Such people are usually walking in or out; the
+  debounce and the dwell time are built for that.
+- **Both miss the person crouching behind a jacket** (`bright_0153`–`0155`). RT-DETR missed
+  it too.
+- YOLO26n's own false alarms include a fist held up to the camera, which the labeling rules
+  say not to count.
+
+## Caveats
+- The frames come from two short videos, so they are not independent; 281 frames are fewer
+  than they look.
+- mAP@0.5:0.95 is likely inflated: the ground-truth boxes started as RT-DETR boxes and were
+  mostly kept, and tight box agreement is what this metric rewards. mAP@0.5 and the room-level
+  numbers depend much less on exact box edges.
+- Nobody is sitting at a table in these videos, which is the usual pose in a meeting room.
+
+## Accuracy verdict (speed still to measure)
+**YOLO26n** is more accurate at every level that matters for the room, and is smaller
+(2.6 M parameters, 5.5 MB vs 3.2 M, 6.5 MB). Speed, CPU load and VRAM are measured next,
+on video matched to the live stream (1280×720, 30 fps).
