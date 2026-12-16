@@ -101,3 +101,20 @@ What this says:
   meaningful memory for face recognition; Whisper and the LLM are the large users.
 - Occupancy does not need 30 detections per second (the debounce is 3 s). Detecting a few
   frames per second would cut GPU time several times over.
+
+## Effect on the LLM's answers
+
+`scripts/llm_latency_under_load.py`: models loaded as in `run_room.py --converse`
+(YOLO26n, Whisper turbo, then gemma4-abl-text, of which 2.5 of 6.0 GB fit on the GPU), the
+reservation agent asked 24 answers per condition while YOLO runs on 30 fps video in a thread.
+
+| YOLO26n detection | Answer time (median) | p90 | Generation speed |
+|---|---:|---:|---:|
+| off | 2.37 s | 2.54 s | 12.7 tok/s |
+| every frame (30/s) | 2.65 s | 2.92 s | 11.2 tok/s |
+| 5 per second | **2.29 s** | 2.54 s | 13.0 tok/s |
+| off again (drift check) | 2.27 s | 2.36 s | 13.1 tok/s |
+
+Detecting every frame slows the answer by ~0.3 s (~12 %); at 5 per second the slowdown is
+gone. Most of the answer time is the LLM itself: 60 % of gemma runs on the CPU because it does
+not fit in 4 GB.
