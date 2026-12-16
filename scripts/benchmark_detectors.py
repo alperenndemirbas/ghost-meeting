@@ -26,6 +26,7 @@ import psutil
 import torch
 
 from ghost_meeting.vision.detector import PersonDetector
+from ghost_meeting.vision.throttle import Throttle
 
 VIDEO = Path("data/room_bright_720p30.mp4")
 WARMUP_FRAMES = 30
@@ -74,16 +75,20 @@ def run_max(detector: PersonDetector, frames: int) -> dict:
     }
 
 
-def run_paced(detector: PersonDetector | None, fps: float, seconds: float) -> dict:
-    """Frames become available at `fps`, as from a live stream."""
+def run_paced(
+    detector: PersonDetector | None, fps: float, seconds: float, detect_fps: float | None = None
+) -> dict:
+    """Frames become available at `fps`, as from a live stream; detections throttled like run_room."""
     capture = cv2.VideoCapture(str(VIDEO))
     step = round(30 / fps)  # the file is 30 fps; skip frames for lower stream rates
     if detector:
         for _ in range(WARMUP_FRAMES):
             detector.detect_people(capture.read()[1])
+    throttle = Throttle(detect_fps)
     process = psutil.Process()
     cpu0, start = cpu_seconds(process), time.perf_counter()
-    done = 0
+    done = detected = 0
+    detect_seconds = 0.0
     while (arrival := start + done / fps) < start + seconds:
         if (wait := arrival - time.perf_counter()) > 0:
             time.sleep(wait)
@@ -92,14 +97,20 @@ def run_paced(detector: PersonDetector | None, fps: float, seconds: float) -> di
         ok, frame = capture.read()
         if not ok:
             break
-        if detector:
+        if detector and throttle.due(time.perf_counter()):
+            t0 = time.perf_counter()
             detector.detect_people(frame)
+            detect_seconds += time.perf_counter() - t0
+            detected += 1
         done += 1
     wall = time.perf_counter() - start
     capture.release()
     return {
         "stream_fps": fps,
         "processed_fps": done / wall,
+        "detections_per_s": detected / wall,
+        # Share of wall time inside detect_people: an upper bound on GPU busy time.
+        "detect_time_share": detect_seconds / wall,
         "lag_s": max(0.0, wall - seconds),
         "cpu_cores_busy": (cpu_seconds(process) - cpu0) / wall,
     }
@@ -122,6 +133,7 @@ def main() -> None:
         "max": run_max(detector, args.frames),
         "paced_30fps": run_paced(detector, 30, args.seconds),
         "paced_15fps": run_paced(detector, 15, args.seconds),
+        "paced_30fps_detect5": run_paced(detector, 30, args.seconds, detect_fps=5),
         "torch_reserved_peak_mb": torch.cuda.max_memory_reserved() / 2**20,
         "gpu_used_by_process_mb": gpu_used_mb() - gpu_before,
         "decode_only_30fps": run_paced(None, 30, args.seconds),

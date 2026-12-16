@@ -9,6 +9,9 @@ import numpy as np
 from ultralytics import YOLO
 
 PERSON_CLASS_ID = 0  # in the COCO dataset YOLO was trained on, class 0 is "person"
+# Chosen on the room test set (docs/detector_comparison.md): fewer phantom people
+# (jackets on chairs) than yolov8n, and fast enough.
+DEFAULT_MODEL = "models/yolo26n.pt"
 
 
 @dataclass(frozen=True)
@@ -23,7 +26,7 @@ class Detection:
 
 
 class PersonDetector:
-    def __init__(self, model_path: str = "yolov8n.pt", min_confidence: float = 0.4) -> None:
+    def __init__(self, model_path: str = DEFAULT_MODEL, min_confidence: float = 0.4) -> None:
         self._model = YOLO(model_path)
         self._min_confidence = min_confidence
 

@@ -23,6 +23,7 @@ import functools
 import os
 import sys
 import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -58,7 +59,8 @@ from ghost_meeting.core.state_machine import RoomStateMachine
 from ghost_meeting.dialogue import DialoguePrompter, ReservationDialogue
 from ghost_meeting.trace import TraceRecorder
 from ghost_meeting.runner import RoomRunner
-from ghost_meeting.vision.detector import Detection, PersonDetector
+from ghost_meeting.vision.detector import DEFAULT_MODEL, Detection, PersonDetector
+from ghost_meeting.vision.throttle import Throttle
 
 DEFAULT_URL = "rtsp://localhost:8554/room1"
 ROOM_ID = "room1"
@@ -74,12 +76,18 @@ GREEN = (0, 255, 0)  # OpenCV colors are BGR, not RGB
 
 
 def read_and_detect(
-    capture: cv2.VideoCapture, detector: PersonDetector
-) -> tuple[np.ndarray, list[Detection]] | None:
-    """Blocking: waits for one frame, then runs YOLO on it."""
+    capture: cv2.VideoCapture, detector: PersonDetector, throttle: Throttle
+) -> tuple[np.ndarray, list[Detection] | None] | None:
+    """Blocking: waits for one frame, then runs YOLO on it if a detection is due.
+
+    Every frame is read, even the ones not detected: a reader that falls behind
+    is dropped by MediaMTX, and the picture would lag. Detections: None = skipped.
+    """
     ok, frame = capture.read()
     if not ok:
         return None
+    if not throttle.due(time.monotonic()):
+        return frame, None
     return frame, detector.detect_people(frame)
 
 
@@ -224,6 +232,15 @@ def parse_args() -> argparse.Namespace:
         help="how long someone stays in an unbooked room before being asked (default: "
         "15 with the fake calendar, the real 2 minutes with --google)",
     )
+    parser.add_argument(
+        "--model", default=DEFAULT_MODEL, metavar="PATH",
+        help=f"person detector weights (default: {DEFAULT_MODEL})",
+    )
+    parser.add_argument(
+        "--detect-fps", type=float, default=5, metavar="N",
+        help="person detections per second; the rest of the frames are only shown "
+        "(default: 5; 0 = every frame)",
+    )
     args = parser.parse_args()
     if args.google and args.slack and not args.organizer:
         parser.error("--google with --slack needs --organizer <e-mail>")
@@ -252,7 +269,8 @@ async def main() -> None:
     url = args.url
     if args.audio_from_stream:
         check_stream_sound(url)
-    detector = PersonDetector()
+    detector = PersonDetector(args.model)
+    throttle = Throttle(args.detect_fps or None)
 
     if args.google:
         calendar = google_calendar()
@@ -296,17 +314,20 @@ async def main() -> None:
         sys.exit(f"Could not open stream: {url}")
 
     last_state = None
+    detections: list[Detection] = []
     try:
         while True:
-            result = await asyncio.to_thread(read_and_detect, capture, detector)
+            result = await asyncio.to_thread(read_and_detect, capture, detector, throttle)
             if result is None:
                 sys.exit("Lost the stream")
-            frame, detections = result
-            count = len(detections)
-            runner.advance(datetime.now(), count)
+            frame, fresh = result
+            if fresh is not None:
+                detections = fresh
+                count = len(detections)
+                runner.advance(datetime.now(), count)
             state = runner.machine.state
             if state != last_state:
-                print(f"{datetime.now():%H:%M:%S} state={state.name} people={count}")
+                print(f"{datetime.now():%H:%M:%S} state={state.name} people={len(detections)}")
                 last_state = state
 
             draw_overlay(frame, detections, state.name)
