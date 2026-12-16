@@ -68,3 +68,36 @@ By lighting:
 **YOLO26n** is more accurate at every level that matters for the room, and is smaller
 (2.6 M parameters, 5.5 MB vs 3.2 M, 6.5 MB). Speed, CPU load and VRAM are measured next,
 on video matched to the live stream (1280×720, 30 fps).
+
+## Speed, CPU and VRAM
+
+Measured with `scripts/benchmark_detectors.py` on `room_bright` re-encoded like the live
+Larix stream (1280×720, 30 fps, H.264 Baseline). The loop mimics `run_room.py`: OpenCV
+decodes every frame on the CPU, then `PersonDetector` runs on it. RTX 3050 Ti Laptop (4 GB),
+i7-12700H (20 logical cores), PyTorch (no TensorRT), nothing else on the GPU.
+
+| | YOLOv8n | YOLO26n |
+|---|---:|---:|
+| Detection, mean ms/frame | **10.1** | 15.0 |
+| Detection, p95 ms/frame | **20.8** | 27.6 |
+| Max FPS (decode + detect) | **92** | 63 |
+| Keeps up with a 30 fps stream | yes | yes |
+| CPU at 30 fps (cores busy, of 20) | 0.63 | 0.61 |
+| CPU at 15 fps | 0.55 | 0.46 |
+| GPU memory, whole process | **137 MB** | 197 MB |
+
+Decoding alone (no detection) at 30 fps: 0.8–0.9 ms/frame, about 0.1 core.
+
+What this says:
+- **Both are fast enough.** At 30 fps a frame may take 33 ms; even YOLO26n's p95 fits.
+  YOLO26n is ~50 % slower in plain PyTorch.
+- **Video decoding is cheap at 720p** (0.1 core), so it is not where the CPU goes.
+- **CPU load is small** (~0.6 of 20 cores) and does not halve at 15 fps, so it is mostly fixed
+  overhead per process rather than per frame.
+- **The GPU is busy a large share of the time:** 30 frames × 10–15 ms is 30–45 % of every
+  second spent in detection. This competes with the LLM's GPU layers, so it is a better
+  suspect for the slow LLM answers than CPU load.
+- **VRAM is not the problem:** YOLO uses 0.1–0.2 GB of 4 GB. TensorRT would not free
+  meaningful memory for face recognition; Whisper and the LLM are the large users.
+- Occupancy does not need 30 detections per second (the debounce is 3 s). Detecting a few
+  frames per second would cut GPU time several times over.
