@@ -118,3 +118,29 @@ reservation agent asked 24 answers per condition while YOLO runs on 30 fps video
 Detecting every frame slows the answer by ~0.3 s (~12 %); at 5 per second the slowdown is
 gone. Most of the answer time is the LLM itself: 60 % of gemma runs on the CPU because it does
 not fit in 4 GB.
+
+## YOLO26n: PyTorch vs TensorRT
+
+TensorRT 11.5 engines built for this GPU at the stream's input size (384×640).
+TensorRT 11 dropped the FP16 builder flag; instead of NVIDIA ModelOpt (~500 MB, and it
+changes shared packages), the ONNX graph was converted to FP16 with `onnxconverter-common`
+(inputs/outputs kept FP32) and built with Ultralytics' `onnx2engine`.
+
+| YOLO26n | PyTorch | TensorRT FP32 | TensorRT FP16 |
+|---|---:|---:|---:|
+| Detection, mean ms (flat out) | 13.7 | 6.5 | **3.9** |
+| Detection, p95 ms | 22.1 | 9.9 | **4.6** |
+| Max FPS (decode + detect) | 68 | 132 | **215** |
+| At 5 detections/s: time per detection | 36.6 ms | 30.0 ms | **17.5 ms** |
+| At 5 detections/s: share of time detecting | 18 % | 15 % | **9 %** |
+| At 5 detections/s: CPU (cores) | 0.29 | 0.24 | **0.19** |
+| GPU memory, whole process | 197 MB | 271 MB | 203 MB |
+| Room level: occupied/empty correct | 96.8 % | 96.8 % | 96.8 % |
+| Precision / recall @ 0.4 | 0.949 / 0.952 | 0.949 / 0.952 | 0.952 / 0.952 |
+
+- **Accuracy does not change:** room-level results are identical; boxes differ by ≤1 px.
+- **Flat out, FP16 is 3.5× faster.** At the live 5 detections per second the gain is
+  smaller (2×), because a single detection after an idle gap is slow on any format
+  (likely the GPU clocking down between calls).
+- **No memory saving:** the TensorRT runtime costs about what the smaller weights save.
+- Engines only run on this GPU model with this TensorRT version; they are rebuilt, not copied.

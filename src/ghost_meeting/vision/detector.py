@@ -4,14 +4,29 @@ Knows nothing about cameras, rooms or time: image in, detections out.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 from ultralytics import YOLO
 
 PERSON_CLASS_ID = 0  # in the COCO dataset YOLO was trained on, class 0 is "person"
 # Chosen on the room test set (docs/detector_comparison.md): fewer phantom people
-# (jackets on chairs) than yolov8n, and fast enough.
-DEFAULT_MODEL = "models/yolo26n.pt"
+# (jackets on chairs) than yolov8n. Run as a TensorRT FP16 engine: same accuracy,
+# about half the GPU time. An engine only works on the GPU and TensorRT version it
+# was built with, so it is built per machine (scripts/export_trt.py), not copied.
+DEFAULT_MODEL = "models/yolo26n_fp16.engine"
+FALLBACK_MODEL = "models/yolo26n.pt"
+
+
+def choose_model(path: str, fallback: str = FALLBACK_MODEL) -> str:
+    """The engine if it has been built here, otherwise the portable PyTorch weights."""
+    if path.endswith(".engine") and not Path(path).exists():
+        print(
+            f"{path} not found, using {fallback} (slower). "
+            "Build the engine with: python scripts/export_trt.py"
+        )
+        return fallback
+    return path
 
 
 @dataclass(frozen=True)
@@ -27,7 +42,7 @@ class Detection:
 
 class PersonDetector:
     def __init__(self, model_path: str = DEFAULT_MODEL, min_confidence: float = 0.4) -> None:
-        self._model = YOLO(model_path)
+        self._model = YOLO(choose_model(model_path))
         self._min_confidence = min_confidence
 
     def detect_people(self, image: np.ndarray) -> list[Detection]:
