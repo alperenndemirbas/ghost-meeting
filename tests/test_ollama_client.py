@@ -9,9 +9,11 @@ class FakePost:
     def __init__(self, answer: dict):
         self.answer = answer
         self.requests: list[tuple[str, dict]] = []
+        self.timeouts: list[float] = []
 
-    def __call__(self, url: str, body: dict) -> dict:
+    def __call__(self, url: str, body: dict, timeout: float) -> dict:
         self.requests.append((url, body))
+        self.timeouts.append(timeout)
         return self.answer
 
 
@@ -91,3 +93,16 @@ def test_ollamas_own_timings_are_kept_in_seconds():
 
 def test_answer_without_timings_gives_none():
     assert chat_with("{}").timings is None
+
+
+def test_warm_up_waits_long_enough_for_a_cold_load():
+    # Giving up cancels the load in Ollama: the first load after a reboot took over 2 min.
+    post = FakePost({})
+    OllamaClient("gemma4", post=post).warm_up()
+    assert post.timeouts[0] >= 600
+
+
+def test_a_question_does_not_wait_that_long():
+    post = FakePost(text_answer("{}"))
+    OllamaClient("gemma4", post=post).chat([], SCHEMA)
+    assert post.timeouts[0] <= 120

@@ -123,6 +123,18 @@ def voice_prompter() -> Prompter:
     return VoicePrompter(speak_in_background(piper_speaker(VOICE_MODEL)))
 
 
+def warm_up_and_report(llm: OllamaClient, name: str) -> None:
+    """Loads the LLM and says when it is ready, so nobody talks to it before then."""
+    start = time.monotonic()
+    print(f"Loading the LLM ({name}) in the background...")
+    try:
+        llm.warm_up()
+    except Exception as error:  # a background thread must not die silently
+        print(f"LLM failed to load after {time.monotonic() - start:.0f} s: {error!r}")
+        return
+    print(f"LLM ready ({time.monotonic() - start:.0f} s)")
+
+
 def dialogue_prompter(
     calendar: CalendarProvider, llm_model: str, audio_url: str | None = None
 ) -> Prompter:
@@ -132,7 +144,7 @@ def dialogue_prompter(
     `audio_url` given: listen to that stream's sound track instead of the microphone.
     """
     llm = OllamaClient(llm_model)
-    threading.Thread(target=llm.warm_up, daemon=True).start()
+    threading.Thread(target=warm_up_and_report, args=(llm, llm_model), daemon=True).start()
     print("Loading Whisper (speech to text)...")
     transcriber = Transcriber.load()
     if audio_url:

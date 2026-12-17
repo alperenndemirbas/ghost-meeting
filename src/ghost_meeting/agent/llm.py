@@ -16,6 +16,11 @@ from typing import Protocol
 DEFAULT_HOST = "http://localhost:11434"
 # Keep the model loaded between questions; loading it takes ~20 s.
 KEEP_ALIVE = "30m"
+# How long to wait for an answer; a question normally takes ~2-3 s.
+CHAT_TIMEOUT = 120
+# Loading usually takes ~20 s, but the first load after a reboot (files not yet in
+# the disk cache) took over 2 min. Giving up makes Ollama cancel the load, so wait.
+WARM_UP_TIMEOUT = 600
 
 
 @dataclass(frozen=True)
@@ -30,7 +35,7 @@ class LlmClient(Protocol):
     def chat(self, messages: list[dict], schema: dict) -> LlmReply: ...
 
 
-def _post_json(url: str, body: dict, timeout: float = 120) -> dict:
+def _post_json(url: str, body: dict, timeout: float) -> dict:
     request = urllib.request.Request(
         url, json.dumps(body).encode(), {"Content-Type": "application/json"}
     )
@@ -43,7 +48,7 @@ class OllamaClient:
         self,
         model: str,
         host: str = DEFAULT_HOST,
-        post: Callable[[str, dict], dict] = _post_json,
+        post: Callable[[str, dict, float], dict] = _post_json,
     ) -> None:
         """`post` does the HTTP call; tests pass a fake instead."""
         self._model = model
@@ -62,6 +67,7 @@ class OllamaClient:
                 "keep_alive": KEEP_ALIVE,
                 "options": {"temperature": 0},  # always pick the most likely answer
             },
+            CHAT_TIMEOUT,
         )
         text = answer.get("message", {}).get("content", "")
         return LlmReply(text, _json_object(text), _timings(answer))
@@ -69,7 +75,9 @@ class OllamaClient:
     def warm_up(self) -> None:
         """Load the model into memory without asking anything (empty conversation)."""
         self._post(
-            self._url, {"model": self._model, "messages": [], "keep_alive": KEEP_ALIVE}
+            self._url,
+            {"model": self._model, "messages": [], "keep_alive": KEEP_ALIVE},
+            WARM_UP_TIMEOUT,
         )
 
 
