@@ -90,3 +90,18 @@ def test_decide_with_reply_also_returns_what_the_llm_said():
     decision, raw = ReservationAgent(FakeLlm(reply)).decide_with_reply("Hayır")
     assert decision == Decline()
     assert raw is reply
+
+
+def test_warm_up_asks_a_real_question_so_the_next_one_starts_warm():
+    # Ollama keeps the prompt it has read; an identical start is not read again.
+    warm, real = FakeLlm(answer("reserve")), FakeLlm(answer("reserve"))
+    ReservationAgent(warm).warm_up()
+    ReservationAgent(real).decide("Hayır.")
+
+    assert len(warm.calls) == 1
+    assert warm.calls[0]["messages"][:-1] == real.calls[0]["messages"][:-1]
+    assert warm.calls[0]["schema"] == real.calls[0]["schema"]
+
+
+def test_warm_up_ignores_what_the_llm_answered():
+    ReservationAgent(FakeLlm(LlmReply(text="?", data=None))).warm_up()

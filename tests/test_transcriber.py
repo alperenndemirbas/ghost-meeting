@@ -107,3 +107,13 @@ def test_transcribe_keeps_the_scores_of_every_segment_for_the_trace():
         "Bu da.", 0.0, -1.20, False
     )
     assert second.kept
+
+
+def test_warm_up_runs_the_model_once_like_a_real_answer():
+    # The first call prepares the GPU code (seconds); better at start-up than mid-dialogue.
+    model = FakeWhisper([FakeSegment("Altyazı M.K.")])
+    Transcriber(model).warm_up()
+
+    assert len(model.calls) == 1
+    assert model.calls[0]["language"] == "tr"
+    assert len(model.calls[0]["audio"]) == 16_000  # one second of silence

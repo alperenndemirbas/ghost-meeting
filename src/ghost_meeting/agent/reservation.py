@@ -76,6 +76,15 @@ class ReservationAgent:
     def __init__(self, llm: LlmClient) -> None:
         self._llm = llm
 
+    def warm_up(self) -> None:
+        """Asks one real question and throws the answer away.
+
+        Ollama keeps the prompt it has read, so the first real answer does not
+        read the whole system prompt again (measured: ~3.5 s -> ~0.3 s).
+        Load the model first (OllamaClient.warm_up): this call has the normal timeout.
+        """
+        self.decide_with_reply("Evet.")
+
     def decide(self, answer: str) -> Decision:
         """Errors from the LLM (e.g. Ollama not running) are left to the caller."""
         return self.decide_with_reply(answer)[0]

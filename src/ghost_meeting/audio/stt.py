@@ -79,6 +79,11 @@ class Transcriber:
 
         return cls(WhisperModel(model_size, device=device, compute_type="int8"))
 
+    def warm_up(self) -> None:
+        """Transcribes one second of silence: the first call prepares the GPU code
+        and takes seconds (measured 2-6 s), so it happens at start-up, not mid-dialogue."""
+        self.transcribe(np.zeros(16_000, dtype=np.float32))
+
     def __call__(self, audio: np.ndarray) -> str | None:
         return self.transcribe(audio).text
 

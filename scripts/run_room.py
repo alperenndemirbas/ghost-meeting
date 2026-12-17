@@ -123,12 +123,14 @@ def voice_prompter() -> Prompter:
     return VoicePrompter(speak_in_background(piper_speaker(VOICE_MODEL)))
 
 
-def warm_up_and_report(llm: OllamaClient, name: str) -> None:
-    """Loads the LLM and says when it is ready, so nobody talks to it before then."""
+def warm_up_and_report(llm: OllamaClient, agent: ReservationAgent, name: str) -> None:
+    """Loads the LLM, asks it one real question (so the first real answer is not
+    slow) and says when it is ready, so nobody talks to it before then."""
     start = time.monotonic()
     print(f"Loading the LLM ({name}) in the background...")
     try:
-        llm.warm_up()
+        llm.warm_up()  # long timeout: a cold load can take minutes
+        agent.warm_up()
     except Exception as error:  # a background thread must not die silently
         print(f"LLM failed to load after {time.monotonic() - start:.0f} s: {error!r}")
         return
@@ -144,9 +146,11 @@ def dialogue_prompter(
     `audio_url` given: listen to that stream's sound track instead of the microphone.
     """
     llm = OllamaClient(llm_model)
-    threading.Thread(target=warm_up_and_report, args=(llm, llm_model), daemon=True).start()
+    agent = ReservationAgent(llm)
+    threading.Thread(target=warm_up_and_report, args=(llm, agent, llm_model), daemon=True).start()
     print("Loading Whisper (speech to text)...")
     transcriber = Transcriber.load()
+    transcriber.warm_up()
     if audio_url:
         open_audio = functools.partial(stream_audio_chunks, audio_url)
         print(f"Listening through the stream's sound: {audio_url}")
@@ -158,7 +162,7 @@ def dialogue_prompter(
         speak=piper_speaker(VOICE_MODEL),  # blocking on purpose: listen only after speaking
         listen=listener.listen,
         transcribe=transcriber.transcribe,
-        agent=ReservationAgent(llm),
+        agent=agent,
         calendar=calendar,
         start_trace=TraceRecorder(DIALOGUE_DIR).start,
         beep=beeper(),
