@@ -11,9 +11,15 @@ Everything runs on a local GPU (a 4 GB laptop card), so video and audio never le
 
 ## Status
 
+Work in progress. Working end to end today:
+
 - ✅ Person detection over RTSP, room state machine, Google Calendar + Slack integration
 - ✅ Spoken booking dialogue: TTS → VAD → speech-to-text → local LLM → calendar, tested live
-- Planned: face recognition, forgotten-item detection with a VLM, Docker + dashboard
+- ✅ Person detector chosen by measurement on a hand-labeled test set, running as a TensorRT FP16 engine
+
+In progress: finding why the LLM answers more slowly in the live run than in isolated tests.
+
+Planned next: face recognition (with explicit consent), forgotten-item detection with a VLM, Docker + dashboard.
 
 ## How it works
 
@@ -26,6 +32,32 @@ Slack button clicks ────────────────────
 - All rules live in a small state machine in `core/`. It has no I/O, so every rule is unit tested.
 - Calendar, Slack and voice sit behind simple interfaces (ports & adapters), each with a mock for tests.
 - The LLM is only used where language is involved, never for the core decisions.
+
+### Person detection: why YOLO26n + TensorRT
+
+The first prototype used YOLOv8n without ever comparing it. To choose with numbers, 281 frames
+from two videos of the room were pre-labeled by RT-DETR-x (a different architecture, so the
+labels do not inherit YOLO's mistakes) and corrected by hand in Label Studio (393 person boxes,
+35 empty frames).
+
+| | YOLOv8n | YOLO26n |
+|---|---:|---:|
+| mAP@0.5 | 0.949 | **0.964** |
+| Precision / recall @ 0.4 | 0.867 / 0.931 | **0.949 / 0.952** |
+| Empty room seen occupied (of 35) | 11 | **3** |
+
+The costly error is the last row: YOLOv8n took jackets on chairs for people. A jacket does not
+move, so the debounce cannot filter it, and a ghost booking would never be caught.
+
+Speed is measured on video matched to the live stream (1280×720, 30 fps):
+
+- **5 detections per second are enough** (the occupancy debounce is 3 s). Every frame is still
+  read, but YOLO runs 5 times a second; detecting every frame slowed the LLM's answers by ~0.3 s.
+- **TensorRT FP16** makes detection 3.5× faster flat out (13.7 → 3.9 ms) and 2× faster at 5/s,
+  with the same room-level accuracy. It saves no GPU memory (YOLO uses ~0.2 GB of 4 GB).
+
+All tables and caveats (small single-room set, nobody seated): [docs/detector_comparison.md](docs/detector_comparison.md).
+Labeling rules: [docs/labeling_rules.md](docs/labeling_rules.md).
 
 ### The spoken dialogue
 
@@ -41,11 +73,12 @@ Design choices, each one made after measuring on recorded answers:
 - **The LLM only fills the form; code makes the booking.** Unknown answers, impossible durations and failures all become "ask again". Bookings are capped at 4 hours and shortened before the next meeting.
 - **Filtering Whisper's made-up text.** Whisper writes *something* even for a cough. Segments are dropped when Whisper is unsure of its words, or when they are one of its known YouTube-subtitle lines ("Altyazı M.K."), which it writes from pure noise with high confidence.
 - **The wording is part of the design.** People repeat the question's verb, and *"ayır"* was heard as *"hayır"*, so the question says *"rezerve"*. A beep marks when to speak, and every booking can be taken back with *"hayır, iptal et"*, because no prompt rule catches every side conversation with a "yes" in it.
+- **Whisper and the LLM are warmed up with real calls at start-up**, so the first answer is not the slow one: Whisper prepares its GPU code on the first call, and Ollama caches the system prompt after the first real question.
 - **Every conversation is recorded locally** (`data/dialogues/<time>/trace.json` + WAV): what was heard, Whisper's scores, the LLM's raw answer, the calendar result.
 
 `scripts/try_agent.py` scores an Ollama model on a fixed answer key (48 sentences, including real speech-to-text mistakes and side talk).
 
-**Stack:** Python 3.11, YOLOv8 (Ultralytics), OpenCV, MediaMTX, Slack Bolt, Google Calendar API, Piper TTS, silero-vad (ONNX), faster-whisper (large-v3-turbo), Ollama. Planned: InsightFace.
+**Stack:** Python 3.11, YOLO26n (Ultralytics) on TensorRT FP16, OpenCV, MediaMTX, Slack Bolt, Google Calendar API, Piper TTS, silero-vad (ONNX), faster-whisper (large-v3-turbo), Ollama. Planned: InsightFace.
 
 ## Quick start
 
@@ -63,6 +96,8 @@ Models (not in the repo):
 - **Whisper large-v3-turbo** is downloaded by faster-whisper on first use (1.6 GB). If the download hangs, set `HF_HUB_DISABLE_XET=1`.
 - **Ollama** with a Gemma model, chosen with `--llm-model`. The default, `gemma4-abl-text`, is a local model name (an abliterated 7.5B Gemma 4); with another model, check it first with `scripts/try_agent.py`
 
+- **Person detector:** put `yolo26n.pt` (Ultralytics release) in `models/`. For the TensorRT engine, install `pip install tensorrt-cu12 onnx onnxslim onnxconverter-common` and run `python scripts/export_trt.py` (~2 min). An engine only runs on the GPU and TensorRT version it was built with, so build it on each machine. Without it the detector falls back to `models/yolo26n.pt` with a warning.
+
 On WSL2, faster-whisper may not find `libcublas.so.12`: add torch's `site-packages/nvidia/cublas/lib` and `nvidia/cudnn/lib` to `LD_LIBRARY_PATH` (e.g. with `conda env config vars set`).
 
 Start an RTSP stream (e.g. MediaMTX + a phone app like Larix), then:
@@ -75,6 +110,8 @@ python scripts/run_room.py <rtsp url> --google --converse --audio-from-stream   
 ```
 
 `--converse` listens through the computer's microphone, or with `--audio-from-stream` through the stream's sound track (the phone's microphone); it first checks that the stream has a sound track at all.
+
+Detection runs 5 times a second by default; change it with `--detect-fps N`, and the model with `--model PATH`.
 
 With `--google` the real waiting times apply: 10 minutes before the organizer is asked, 2 minutes in a free room before the question. Shorten them for a demo with `--tolerance-seconds N` and `--dwell-seconds N`.
 
