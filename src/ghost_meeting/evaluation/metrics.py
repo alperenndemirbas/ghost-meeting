@@ -27,6 +27,7 @@ class FrameResult:
     truth_count: int
     pred_count: int
     matched_ious: list[float] = field(default_factory=list)
+    false_positives: list[tuple[Box, float]] = field(default_factory=list)
 
 
 def match_frame(
@@ -39,11 +40,14 @@ def match_frame(
     """
     unmatched = list(range(len(truth)))
     ious = []
-    for box, _ in sorted(preds, key=lambda p: p[1], reverse=True):
+    false_positives = []
+    for box, confidence in sorted(preds, key=lambda p: p[1], reverse=True):
         best = max(unmatched, key=lambda i: iou(box, truth[i]), default=None)
         if best is not None and iou(box, truth[best]) >= iou_threshold:
             ious.append(iou(box, truth[best]))
             unmatched.remove(best)
+        else:
+            false_positives.append((box, confidence))
     tp = len(ious)
     return FrameResult(
         tp=tp,
@@ -52,6 +56,7 @@ def match_frame(
         truth_count=len(truth),
         pred_count=len(preds),
         matched_ious=ious,
+        false_positives=false_positives,
     )
 
 
@@ -71,4 +76,18 @@ def summarize(frames: list[FrameResult]) -> dict:
         "occupied_seen_empty": occupied_seen_empty,
         "empty_seen_occupied": empty_seen_occupied,
         "occupancy_accuracy": 1 - (occupied_seen_empty + empty_seen_occupied) / len(frames),
+    }
+
+
+def sweep_thresholds(
+    frames: list[tuple[list[Box], list[tuple[Box, float]]]], thresholds: list[float]
+) -> dict[float, dict]:
+    """Summaries at several confidence thresholds from one low-threshold run.
+
+    Safe because NMS only lets a more confident box suppress a less confident
+    one, so the boxes above t are the same as a run at threshold t.
+    """
+    return {
+        t: summarize([match_frame(truth, [p for p in preds if p[1] >= t]) for truth, preds in frames])
+        for t in thresholds
     }

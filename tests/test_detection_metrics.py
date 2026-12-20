@@ -1,4 +1,10 @@
-from ghost_meeting.evaluation.metrics import FrameResult, iou, match_frame, summarize
+from ghost_meeting.evaluation.metrics import (
+    FrameResult,
+    iou,
+    match_frame,
+    summarize,
+    sweep_thresholds,
+)
 
 
 def test_iou_of_identical_boxes_is_one():
@@ -62,3 +68,32 @@ def test_summary_counts_people_and_room_state():
     assert s["occupied_seen_empty"] == 1
     assert s["empty_seen_occupied"] == 1
     assert s["occupancy_accuracy"] == 2 / 4
+
+
+def test_sweep_drops_boxes_below_each_threshold():
+    person = (0, 0, 10, 10)
+    jacket = (50, 50, 60, 60)  # nobody there
+    frames = [([person], [(person, 0.9), (jacket, 0.3)])]
+
+    result = sweep_thresholds(frames, [0.2, 0.5])
+
+    assert result[0.2]["precision"] == 0.5  # jacket counted as a person
+    assert result[0.5]["precision"] == 1.0
+    assert result[0.5]["recall"] == 1.0
+
+
+def test_sweep_high_threshold_can_empty_an_occupied_room():
+    person = (0, 0, 10, 10)
+    frames = [([person], [(person, 0.35)]), ([], [])]
+
+    result = sweep_thresholds(frames, [0.3, 0.4])
+
+    assert result[0.3]["occupied_seen_empty"] == 0
+    assert result[0.4]["occupied_seen_empty"] == 1
+
+
+def test_false_positive_boxes_are_returned_with_their_confidence():
+    person = (0, 0, 10, 10)
+    jacket = (50, 50, 60, 60)
+    result = match_frame([person], [(person, 0.9), (jacket, 0.45)])
+    assert result.false_positives == [(jacket, 0.45)]
