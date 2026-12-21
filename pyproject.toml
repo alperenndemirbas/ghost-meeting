@@ -20,6 +20,7 @@ dependencies = [
     "onnxruntime",
     "numpy",
     "faster-whisper",
+    "insightface",
 ]
 
 [project.optional-dependencies]
