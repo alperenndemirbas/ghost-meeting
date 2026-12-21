@@ -7,18 +7,22 @@ Two kinds of clips:
 
 The stream is copied, not re-encoded, so the clips hold exactly the picture the
 live system gets. Audio is dropped: nobody's voice is needed here. Clips are
-numbered and never overwritten. data/ is not in git; faces stay on this machine.
+numbered and never overwritten. One beep: recording started; two beeps: done. data/ is not in git; faces stay on this machine.
 
 Usage:
   python scripts/record_faces.py enroll alperen
   python scripts/record_faces.py entry alperen bright
+  python scripts/record_faces.py --wait 10 enroll alperen   (time to take your place)
 """
 
 import argparse
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+from ghost_meeting.adapters.voice import beeper
 
 DEFAULT_URL = "rtsp://localhost:8554/live/room1"
 SECONDS = 10
@@ -33,6 +37,7 @@ def next_clip(folder: Path, stem: str) -> Path:
 
 
 def record(url: str, seconds: float, path: Path) -> bool:
+    beep = beeper()
     command = [
         "ffmpeg", "-n", "-v", "error", "-nostdin", "-progress", "pipe:1",
         # Copying can only start at a keyframe. ffmpeg waits for one while it
@@ -53,10 +58,14 @@ def record(url: str, seconds: float, path: Path) -> bool:
             if not started and key == "frame" and int(value) > 0:
                 started = True
                 print(f">>> RECORDING, {seconds:g} s", flush=True)
+                beep()
         code = process.wait()
         if code != 0 or not started:
             print(f"ffmpeg exit code {code}, frames received: {started}")
-        return code == 0 and started
+            return False
+        beep()
+        beep()
+        return True
     except KeyboardInterrupt:
         process.terminate()
         process.wait()
@@ -78,6 +87,7 @@ def main() -> None:
     parser.add_argument("--url", default=DEFAULT_URL)
     parser.add_argument("--seconds", type=float, default=SECONDS)
     parser.add_argument("--out", type=Path, default=Path("data/faces"))
+    parser.add_argument("--wait", type=float, default=0, help="seconds before recording starts")
     kinds = parser.add_subparsers(dest="kind", required=True)
     kinds.add_parser("enroll").add_argument("person")
     entry = kinds.add_parser("entry")
@@ -90,6 +100,9 @@ def main() -> None:
     folder.mkdir(parents=True, exist_ok=True)
     path = next_clip(folder, stem)
 
+    if args.wait:
+        print(f"Starting in {args.wait:g} s", flush=True)
+        time.sleep(args.wait)
     if not record(args.url, args.seconds, path):
         path.unlink(missing_ok=True)
         sys.exit("Nothing saved. Is MediaMTX running and Larix streaming?")
