@@ -17,9 +17,9 @@ Work in progress. Working end to end today:
 - ✅ Spoken booking dialogue: TTS → VAD → speech-to-text → local LLM → calendar, tested live
 - ✅ Person detector chosen by measurement on a hand-labeled test set, running as a TensorRT FP16 engine
 
-In progress: finding why the LLM answers more slowly in the live run than in isolated tests.
+In progress: face recognition, so a room is booked in the name of the person who walked in. The matching code and its evaluation scripts are done and a model is chosen; registration (with explicit consent) and the live connection are next.
 
-Planned next: face recognition (with explicit consent), forgotten-item detection with a VLM, Docker + dashboard.
+Planned after that: forgotten-item detection with a VLM, Docker + dashboard.
 
 ## How it works
 
@@ -78,7 +78,7 @@ Design choices, each one made after measuring on recorded answers:
 
 `scripts/try_agent.py` scores an Ollama model on a fixed answer key (48 sentences, including real speech-to-text mistakes and side talk).
 
-**Stack:** Python 3.11, YOLO26n (Ultralytics) on TensorRT FP16, OpenCV, MediaMTX, Slack Bolt, Google Calendar API, Piper TTS, silero-vad (ONNX), faster-whisper (large-v3-turbo), Ollama. Planned: InsightFace.
+**Stack:** Python 3.11, YOLO26n (Ultralytics) on TensorRT FP16, OpenCV, MediaMTX, Slack Bolt, Google Calendar API, Piper TTS, silero-vad (ONNX), faster-whisper (large-v3-turbo), Ollama, InsightFace (`buffalo_l`; its pretrained weights are for non-commercial use only).
 
 ## Quick start
 
@@ -100,7 +100,7 @@ Models (not in the repo):
 
 On WSL2, faster-whisper may not find `libcublas.so.12`: add torch's `site-packages/nvidia/cublas/lib` and `nvidia/cudnn/lib` to `LD_LIBRARY_PATH` (e.g. with `conda env config vars set`).
 
-Start an RTSP stream (e.g. MediaMTX + a phone app like Larix), then:
+Start an RTSP stream (e.g. MediaMTX + a phone app like Moblin), then:
 
 ```bash
 python scripts/run_room.py --scenario 1    # fake calendar: booked meeting, nobody shows up
