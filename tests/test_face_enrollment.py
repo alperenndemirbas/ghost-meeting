@@ -30,6 +30,28 @@ def test_tilting_the_head_sideways_is_not_a_turn():
     assert face_quality(face(FRONTAL @ rotation.T)) == pytest.approx(face_quality(face()))
 
 
+def nose_moved_down(pixels):
+    return FRONTAL + np.array([[0, 0], [0, 0], [0, pixels], [0, 0], [0, 0]])
+
+
+def test_bowing_the_head_lowers_the_score_step_by_step():
+    # Seen from the front the nose sits about halfway between eyes and mouth;
+    # looking down moves it towards the mouth.
+    scores = [face_quality(face(nose_moved_down(pixels))) for pixels in (0, 8, 14)]
+
+    assert scores[0] > scores[1] > scores[2] > 0
+
+
+def test_nose_at_the_mouth_is_worth_nothing():
+    assert face_quality(face(nose_moved_down(20))) == 0
+
+
+def test_mouth_on_the_eye_line_is_worth_nothing():
+    flat = np.array([[40, 50], [80, 50], [60, 50], [45, 50], [75, 50]], dtype=float)
+
+    assert face_quality(face(flat)) == 0
+
+
 def test_small_face_is_worse():
     assert face_quality(face(width=40)) < face_quality(face(width=100))
 

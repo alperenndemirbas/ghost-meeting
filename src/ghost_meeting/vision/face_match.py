@@ -4,7 +4,7 @@ Pure maths: the face model turns a face into a vector elsewhere, this file
 only compares vectors.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -22,6 +22,13 @@ def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
     if lengths == 0:
         raise ValueError("cannot compare an all-zero embedding")
     return float(np.dot(a, b) / lengths)
+
+
+def mean_direction(embeddings: Sequence[np.ndarray]) -> np.ndarray:
+    """The average of several views of one face, as a unit vector."""
+    # Unit length first, otherwise a long vector would count more than the others.
+    mean = np.mean([vector / np.linalg.norm(vector) for vector in embeddings], axis=0)
+    return mean / np.linalg.norm(mean)
 
 
 def match_face(

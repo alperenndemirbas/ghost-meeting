@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from ghost_meeting.vision.face_match import mean_direction
 from ghost_meeting.vision.face_quality import Face, face_quality
 
 
@@ -20,6 +21,4 @@ def build_template(faces: Sequence[Face], min_quality: float, min_faces: int) ->
     good = [face.embedding for face in faces if face_quality(face) >= min_quality]
     if len(good) < min_faces:
         raise NotEnoughFaces(f"{len(good)} usable faces, need {min_faces}")
-    # Unit length first, otherwise a long vector would count more than the others.
-    mean = np.mean([vector / np.linalg.norm(vector) for vector in good], axis=0)
-    return mean / np.linalg.norm(mean)
+    return mean_direction(good)
