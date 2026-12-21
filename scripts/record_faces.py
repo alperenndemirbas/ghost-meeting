@@ -26,7 +26,7 @@ from ghost_meeting.adapters.voice import beeper
 
 DEFAULT_URL = "rtsp://localhost:8554/live/room1"
 SECONDS = 10
-EXPECTED_SIZE = "1280x720"
+EXPECTED_SIZE = "1920x1080"
 
 
 def next_clip(folder: Path, stem: str) -> Path:
@@ -105,11 +105,11 @@ def main() -> None:
         time.sleep(args.wait)
     if not record(args.url, args.seconds, path):
         path.unlink(missing_ok=True)
-        sys.exit("Nothing saved. Is MediaMTX running and Larix streaming?")
+        sys.exit("Nothing saved. Is MediaMTX running and the phone streaming?")
     size, duration = describe(path)
     print(f"Saved {path} ({size}, {duration:.1f} s)")
     if size != EXPECTED_SIZE:
-        print(f"WARNING: expected {EXPECTED_SIZE}, check the Larix video settings")
+        print(f"WARNING: expected {EXPECTED_SIZE}, check the phone app's video settings")
     if duration < args.seconds - 1:
         print("WARNING: shorter than asked, the stream may have dropped; record it again")
 
