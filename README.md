@@ -17,7 +17,7 @@ Work in progress. Working end to end today:
 - ✅ Spoken booking dialogue: TTS → VAD → speech-to-text → local LLM → calendar, tested live
 - ✅ Person detector chosen by measurement on a hand-labeled test set, running as a TensorRT FP16 engine
 
-In progress: face recognition, so a room is booked in the name of the person who walked in. The matching code and its evaluation scripts are done and a model is chosen; registration (with explicit consent) and the live connection are next.
+Face recognition: people who registered (with explicit consent, through Slack) are recognised as they walk in, asked by name, and the room is booked for them. Others are asked for a name. Tested on recorded walk-ins so far; the full live test is next.
 
 Planned after that: forgotten-item detection with a VLM, Docker + dashboard.
 
@@ -105,7 +105,7 @@ Start an RTSP stream (e.g. MediaMTX + a phone app like Moblin), then:
 ```bash
 python scripts/run_room.py --scenario 1    # fake calendar: booked meeting, nobody shows up
 python scripts/run_room.py --scenario 2 --voice    # someone sits in a free room
-python scripts/run_room.py --google --slack <MEMBER_ID> --organizer <email>    # real integrations
+python scripts/run_room.py --google --slack <MEMBER_ID>    # real integrations
 python scripts/run_room.py <rtsp url> --google --converse --audio-from-stream    # full spoken dialogue
 ```
 
@@ -125,4 +125,4 @@ New-NetFirewallHyperVRule -Name GhostMeetingRegistration -DisplayName "Ghost Mee
 
 ## Privacy
 
-Video and audio are processed only locally. Spoken answers to the booking question are kept on the local disk for debugging. Face data will be stored only with explicit consent. See [PRIVACY.md](PRIVACY.md).
+Video and audio are processed only locally. Spoken answers to the booking question are kept on the local disk for debugging. A face vector is stored only with explicit consent. See [PRIVACY.md](PRIVACY.md).
