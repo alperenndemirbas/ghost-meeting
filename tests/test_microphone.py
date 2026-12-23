@@ -75,7 +75,15 @@ def test_ffmpeg_takes_only_the_sound_as_16khz_mono_raw_samples():
     assert command[command.index("-f") + 1] == "s16le" and command[-1] == "-"
 
 
+def test_only_the_sound_is_requested_from_the_stream():
+    # Waiting for the video's next keyframe lost whatever was said right after the beep.
+    command = ffmpeg_audio_command("rtsp://localhost:8554/live/room1")
+    assert command[command.index("-allowed_media_types") + 1] == "audio"
+    assert command.index("-allowed_media_types") < command.index("-i")
+
+
 def test_rtsp_options_are_left_out_for_files():
+    assert "-allowed_media_types" not in ffmpeg_audio_command("recording.mp4")
     assert "-rtsp_transport" not in ffmpeg_audio_command("recording.mp4")
 
 

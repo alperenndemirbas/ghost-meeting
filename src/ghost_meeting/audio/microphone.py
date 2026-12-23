@@ -65,6 +65,9 @@ def ffmpeg_audio_command(source: str) -> list[str]:
     if source.startswith("rtsp://"):
         command += ["-rtsp_transport", "tcp"]  # same as OpenCV's video connection
         command += ["-fflags", "nobuffer"]  # live: hand audio over as soon as it arrives
+        # Ask for the sound only. With the video too, ffmpeg waits for a keyframe
+        # before the first sample: measured 2.0-2.7 s, against 0.13 s like this.
+        command += ["-allowed_media_types", "audio"]
     command += ["-i", source]
     command += ["-vn"]  # drop the video, we only want the sound
     command += ["-ac", "1", "-ar", str(SAMPLE_RATE)]  # mono, 16 kHz
