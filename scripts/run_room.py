@@ -321,6 +321,9 @@ async def main() -> None:
     if args.audio_from_stream:
         check_stream_sound(url)
     detector = PersonDetector(args.model)
+    # The model is really loaded at the first detection (~15 s from a cold disk).
+    # Do it before connecting: MediaMTX drops a reader that stalls that long.
+    detector.detect_people(np.zeros((1080, 1920, 3), np.uint8))
     throttle = Throttle(args.detect_fps or None)
 
     if args.google:
