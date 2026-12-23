@@ -44,9 +44,14 @@ class CachedCalendar:
             self._cache.pop(room_id, None)  # our remembered list is now out of date
 
     def create_meeting(
-        self, room_id: str, start: datetime, end: datetime, title: str
+        self,
+        room_id: str,
+        start: datetime,
+        end: datetime,
+        title: str,
+        attendee: str | None = None,
     ) -> Meeting:
         with self._lock:
-            meeting = self._inner.create_meeting(room_id, start, end, title)
+            meeting = self._inner.create_meeting(room_id, start, end, title, attendee)
             self._cache.pop(room_id, None)  # so the runner sees the new meeting at once
             return meeting

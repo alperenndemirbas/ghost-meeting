@@ -1,5 +1,6 @@
 """The spoken reservation dialogue (scenario 2), from question to calendar.
 
+    recognised face -> name in the question and on the booking
     speak question -> beep -> listen -> speech to text -> LLM decides -> book -> confirm
     -> beep -> listen once more: "hayır" cancels the booking (the undo step)
 
@@ -15,6 +16,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
+from ghost_meeting.adapters.people_store import Person
 from ghost_meeting.agent.reservation import QUESTION, AskAgain, Decision, Decline, Reserve
 from ghost_meeting.audio.stt import Transcript, turkish_lower
 from ghost_meeting.core.actions import AskToReserve
@@ -29,6 +31,7 @@ TITLE = "Anlık rezervasyon"
 # the live test an extra "Evet ya da hayır diyebilirsiniz." cut their answers off.
 SAY_AGAIN = "Anlayamadım. Odayı rezerve edeyim mi?"
 SAY_GIVE_UP = "Anlayamadım, odayı şimdilik rezerve etmiyorum."
+SAY_ASK_NAME = "Kimin adına rezerve edeyim? Adınızı söyleyin."
 SAY_DECLINED = "Tamam, iyi çalışmalar."
 SAY_SORRY = "Üzgünüm, şu an rezervasyon yapamıyorum."
 # The undo step: the LLM can still book by mistake (side talk with a "yes" in it,
@@ -51,13 +54,37 @@ def is_objection(text: str) -> bool:
     return _OBJECTION.search(turkish_lower(text)) is not None
 
 
+# What people put around their name ("Benim adım Ayşe", "Ayşe adına").
+_NAME_INTRO = re.compile(r"^(benim adım|benim ismim|adım|ismim|benim|ben)\s+", re.IGNORECASE)
+_NAME_ENDING = re.compile(r"\s+(adına|için|olsun|ben)$", re.IGNORECASE)
+_NOT_A_NAME = {"evet", "tamam", "olur", "tabii", "benim", "bilmiyorum", "teşekkürler"}
+_MAX_NAME_WORDS = 3
+
+
+def spoken_name(text: str) -> str | None:
+    """The name in a short answer, None if it does not look like one."""
+    name = text.strip(" .,!?")
+    name = _NAME_ENDING.sub("", _NAME_INTRO.sub("", name)).strip(" .,!?")
+    words = name.split()
+    if not 0 < len(words) <= _MAX_NAME_WORDS or not all(w.isalpha() for w in words):
+        return None
+    if any(turkish_lower(word) in _NOT_A_NAME for word in words):
+        return None
+    return " ".join({"i": "İ"}.get(w[0], w[0].upper()) + w[1:] for w in words)
+
+
+def _personal(question: str, first_name: str) -> str:
+    return f"{first_name}, {question[0].lower()}{question[1:]}"
+
+
 def _clock(t: datetime) -> str:
     """A time the way Piper reads it well: "15" for 15:00, "9:30" for 09:30."""
     return f"{t.hour}" if t.minute == 0 else f"{t.hour}:{t.minute:02d}"
 
 
-def _say_booked(end: datetime) -> str:
-    return f"Tamam, oda sizin için ayrıldı. Bitiş saati {_clock(end)}."
+def _say_booked(end: datetime, name: str | None) -> str:
+    owner = f"{name} adına" if name else "sizin için"
+    return f"Tamam, oda {owner} ayrıldı. Bitiş saati {_clock(end)}."
 
 
 def _say_shortened(end: datetime) -> str:
@@ -86,12 +113,15 @@ class ReservationDialogue:
         log: Callable[[str], None] = print,
         start_trace: Callable[[str], object] = lambda room_id: NullTrace(),
         beep: Callable[[], None] = lambda: None,
+        who: Callable[[], Person | None] | None = None,
     ) -> None:
         """`speak` must block until the sentence is over, otherwise the
         microphone would hear our own voice as the answer. `beep` (blocking too)
         plays right before every listening: the "speak now" signal.
         `agent` needs decide_with_reply (ReservationAgent); `start_trace` opens
-        a new flight-recorder file per conversation (TraceRecorder.start)."""
+        a new flight-recorder file per conversation (TraceRecorder.start).
+        `who` is the recognised person in the room; None as a function: there is
+        no face recognition, so nobody is asked for a name either."""
         self._speak = speak
         self._listen = listen
         self._transcribe = transcribe
@@ -101,13 +131,20 @@ class ReservationDialogue:
         self._log = log
         self._start_trace = start_trace
         self._beep = beep
+        self._who = who
+        self._person: Person | None = None
         self._trace = NullTrace()
 
     def run(self, room_id: str) -> None:
         self._trace = self._start_trace(room_id)
         if self._trace.folder is not None:
             self._log(f"[dialogue] recording to {self._trace.folder}")
-        self._say(QUESTION)
+        self._person = self._who() if self._who is not None else None
+        if self._person is None:
+            self._say(QUESTION)
+        else:
+            self._trace.note("recognised")
+            self._say(_personal(QUESTION, self._first_name()))
         for attempt in range(1, MAX_ATTEMPTS + 1):
             self._beep()
             audio = self._listen()
@@ -151,9 +188,30 @@ class ReservationDialogue:
         self._trace.llm(attempt, reply, decision, time.perf_counter() - started)
         return decision
 
+    def _first_name(self) -> str | None:
+        return self._person.name.split()[0] if self._person is not None else None
+
     def _say(self, text: str) -> None:
-        self._trace.said(text)
+        # The trace stays on disk when somebody deletes their data, so it
+        # must not contain the name that came from their registration.
+        name = self._first_name()
+        self._trace.said(text.replace(name, "<ad>") if name else text)
         self._speak(text)
+
+    def _ask_name(self) -> tuple[bool, str | None]:
+        """(go on with the booking?, the name if one was understood)"""
+        self._say(SAY_ASK_NAME)
+        self._beep()
+        audio = self._listen()
+        if audio is None:
+            return True, None
+        started = time.perf_counter()
+        transcript = self._transcribe(audio)
+        self._trace.heard("name", audio, transcript, time.perf_counter() - started)
+        text = transcript.text or ""
+        if is_objection(text):
+            return False, None
+        return True, spoken_name(text)
 
     def _offer_undo(self, room_id: str, meeting: Meeting) -> None:
         """The booking was just confirmed, ending with SAY_UNDO_HINT."""
@@ -192,7 +250,18 @@ class ReservationDialogue:
             shortened = next_start is not None
             if shortened:
                 end = next_start
-            meeting = self._calendar.create_meeting(room_id, start, end, TITLE)
+            name, attendee = self._first_name(), None
+            title = TITLE
+            if self._person is not None:
+                title, attendee = f"{TITLE}: {self._person.name}", self._person.email
+            elif self._who is not None:
+                go_on, name = self._ask_name()
+                if not go_on:
+                    self._say(SAY_DECLINED)
+                    return None
+                if name:
+                    title = f"{TITLE}: {name}"
+            meeting = self._calendar.create_meeting(room_id, start, end, title, attendee)
         except Exception as error:  # Google unreachable, token expired, ...
             self._log(f"[dialogue] calendar failed: {error!r}")
             self._trace.note("error", where="calendar", error=repr(error))
@@ -207,7 +276,7 @@ class ReservationDialogue:
             end=f"{end:%H:%M}",
             shortened=shortened,
         )
-        confirmation = _say_shortened(end) if shortened else _say_booked(end)
+        confirmation = _say_shortened(end) if shortened else _say_booked(end, name)
         self._say(f"{confirmation} {SAY_UNDO_HINT}")
         return meeting
 

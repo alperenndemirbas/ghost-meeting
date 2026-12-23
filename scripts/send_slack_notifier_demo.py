@@ -26,7 +26,7 @@ def main() -> None:
         sys.exit("SLACK_BOT_TOKEN is missing; check your .env file")
 
     # "ahmet" is the organizer name used in the fake meeting; here it maps to you.
-    notifier = SlackNotifier(WebClient(token=token), user_ids={"ahmet": args.user_id})
+    notifier = SlackNotifier(WebClient(token=token), find_user={"ahmet": args.user_id}.get)
     notifier.notify_organizer(NotifyOrganizer("room1", "m1", "ahmet"))
     print("Message sent, check Slack.")
 

@@ -80,3 +80,17 @@ def test_create_goes_to_the_source_and_the_next_read_is_fresh():
 def test_cached_calendar_fits_the_port():
     cached: CalendarProvider = make_cached()[0]
     assert cached is not None
+
+
+def test_the_attendee_reaches_the_real_calendar():
+    seen = []
+
+    class Inner(MockCalendar):
+        def create_meeting(self, room_id, start, end, title, attendee=None):
+            seen.append(attendee)
+            return super().create_meeting(room_id, start, end, title, attendee)
+
+    CachedCalendar(Inner()).create_meeting(
+        "room1", T0, T0 + timedelta(hours=1), "Anlık", attendee="ayse@example.com"
+    )
+    assert seen == ["ayse@example.com"]

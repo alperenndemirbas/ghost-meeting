@@ -84,6 +84,13 @@ class PeopleStore:
             for slack_id, name, email, embedding, consent_at in rows
         ]
 
+    def slack_id_for(self, email: str) -> str | None:
+        with self._open() as db:
+            row = db.execute(
+                "SELECT slack_id FROM people WHERE email = ?", (email.lower(),)
+            ).fetchone()
+        return row[0] if row else None
+
     def delete(self, slack_id: str) -> bool:
         """False if there was nobody to delete."""
         with self._open() as db:

@@ -17,7 +17,7 @@ class FakeSlackClient:
 
 def make_notifier() -> tuple[SlackNotifier, FakeSlackClient]:
     client = FakeSlackClient()
-    return SlackNotifier(client, user_ids={"ahmet": "U111"}), client
+    return SlackNotifier(client, find_user={"ahmet": "U111"}.get), client
 
 
 def buttons_of(call: dict) -> list[dict]:
@@ -58,5 +58,5 @@ def test_unknown_organizer_raises_instead_of_failing_silently():
 
 
 def test_slack_notifier_fits_the_port():
-    notifier: Notifier = SlackNotifier(FakeSlackClient(), user_ids={})
+    notifier: Notifier = SlackNotifier(FakeSlackClient(), find_user=lambda organizer: None)
     assert notifier is not None

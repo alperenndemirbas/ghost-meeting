@@ -49,10 +49,15 @@ class MockCalendar:
         ]
 
     def create_meeting(
-        self, room_id: str, start: datetime, end: datetime, title: str
+        self,
+        room_id: str,
+        start: datetime,
+        end: datetime,
+        title: str,
+        attendee: str | None = None,
     ) -> Meeting:
         self._created += 1
-        meeting = Meeting(f"created-{self._created}", room_id, room_id, start, end)
+        meeting = Meeting(f"created-{self._created}", room_id, attendee or room_id, start, end)
         self._meetings.append(meeting)
         print(f"[MockCalendar] ({room_id}) {title}: {start:%H:%M}-{end:%H:%M}")
         return meeting

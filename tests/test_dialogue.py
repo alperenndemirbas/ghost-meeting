@@ -1,7 +1,10 @@
 import threading
 from datetime import datetime, timedelta
 
+import pytest
+
 from ghost_meeting.adapters.mock import MockCalendar
+from ghost_meeting.adapters.people_store import Person
 from ghost_meeting.agent.llm import LlmReply
 from ghost_meeting.agent.reservation import QUESTION, AskAgain, Decline, Reserve
 from ghost_meeting.audio.stt import Transcript
@@ -9,11 +12,13 @@ from ghost_meeting.core.actions import AskToReserve
 from ghost_meeting.core.ports import Meeting, Prompter
 from ghost_meeting.dialogue import (
     SAY_AGAIN,
+    SAY_ASK_NAME,
     SAY_CANCELLED,
     SAY_UNDO_HINT,
     DialoguePrompter,
     ReservationDialogue,
     is_objection,
+    spoken_name,
 )
 
 T0 = datetime(2026, 1, 1, 14, 0, 0)
@@ -327,3 +332,95 @@ def test_objections():
         assert is_objection(text), text
     for text in ["Teşekkürler", "Tamam", "Sorun yok", "Evet", "Harika", "Bayırda"]:
         assert not is_objection(text), text
+
+
+# --- in whose name? ---
+AYSE = Person("U1", "Ayşe Yılmaz", "ayse@example.com", None, None)
+
+
+def dialogue_for(person, ear, decisions, trace=None):
+    dialogue, spoken, calendar = make_dialogue(ear, decisions, BookingCalendar(), trace)
+    dialogue._who = lambda: person
+    return dialogue, spoken, calendar
+
+
+class BookingCalendar(MockCalendar):
+    def __init__(self):
+        super().__init__()
+        self.booked: list[tuple] = []
+
+    def create_meeting(self, room_id, start, end, title, attendee=None):
+        self.booked.append((title, attendee))
+        return super().create_meeting(room_id, start, end, title, attendee)
+
+
+def test_a_recognised_person_is_called_by_name_and_gets_the_booking():
+    dialogue, spoken, calendar = dialogue_for(AYSE, FakeEar("Evet"), {"Evet": Reserve(60)})
+    dialogue.run("room1")
+
+    assert spoken[0].startswith("Ayşe, ")
+    assert "Ayşe adına" in spoken[1]
+    assert calendar.booked == [("Anlık rezervasyon: Ayşe Yılmaz", "ayse@example.com")]
+
+
+def test_an_unknown_person_is_asked_for_a_name():
+    ear = FakeEar("Evet", "Benim adım Mehmet.")
+    dialogue, spoken, calendar = dialogue_for(None, ear, {"Evet": Reserve(60)})
+    dialogue.run("room1")
+
+    assert spoken[:2] == [QUESTION, SAY_ASK_NAME]
+    # Only a title: anybody can say any name, so nobody is invited by voice.
+    assert calendar.booked == [("Anlık rezervasyon: Mehmet", None)]
+
+
+def test_without_a_name_the_room_is_still_booked():
+    dialogue, _, calendar = dialogue_for(None, FakeEar("Evet"), {"Evet": Reserve(60)})
+    dialogue.run("room1")
+    assert calendar.booked == [("Anlık rezervasyon", None)]
+
+
+def test_no_instead_of_a_name_books_nothing():
+    ear = FakeEar("Evet", "Hayır, iptal et.")
+    dialogue, _, calendar = dialogue_for(None, ear, {"Evet": Reserve(60)})
+    dialogue.run("room1")
+    assert calendar.booked == []
+
+
+def test_nobody_is_asked_for_a_name_when_the_room_is_busy():
+    ear = FakeEar("Evet", "Mehmet")
+    dialogue, spoken, calendar = dialogue_for(None, ear, {"Evet": Reserve(60)})
+    calendar.add_meeting(
+        Meeting("m", "room1", "x", T0 + timedelta(minutes=5), T0 + timedelta(minutes=65))
+    )
+    dialogue.run("room1")
+    assert SAY_ASK_NAME not in spoken and calendar.booked == []
+
+
+def test_a_recognised_name_is_not_written_to_the_trace():
+    # /verilerimi-sil only deletes the database, so names must not leak elsewhere.
+    said = []
+    trace = FakeTrace()
+    trace.said = said.append
+    dialogue, _, _ = dialogue_for(AYSE, FakeEar("Evet"), {"Evet": Reserve(60)}, trace)
+    dialogue.run("room1")
+    assert said and "Ayşe" not in " ".join(said)
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Mehmet.", "Mehmet"),
+        ("Benim adım Mehmet Kaya.", "Mehmet Kaya"),
+        ("Ben Işıl", "Işıl"),
+        ("ismim ayşe", "Ayşe"),
+        ("Mehmet adına", "Mehmet"),
+        ("Mehmet olsun.", "Mehmet"),
+        ("Evet.", None),
+        ("Tamam, olur", None),
+        ("Yarım saat sonra toplantıya çıkıyoruz", None),
+        ("123", None),
+        ("", None),
+    ],
+)
+def test_spoken_name(text, name):
+    assert spoken_name(text) == name

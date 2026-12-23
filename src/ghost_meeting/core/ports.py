@@ -15,7 +15,7 @@ from ghost_meeting.core.actions import AskToReserve, NotifyOrganizer
 class Meeting:
     meeting_id: str
     room_id: str
-    organizer: str
+    organizer: str  # e-mail of the person to ask about it
     start: datetime
     end: datetime
 
@@ -34,5 +34,12 @@ class CalendarProvider(Protocol):
     def cancel_meeting(self, room_id: str, meeting_id: str) -> None: ...
 
     def create_meeting(
-        self, room_id: str, start: datetime, end: datetime, title: str
-    ) -> Meeting: ...
+        self,
+        room_id: str,
+        start: datetime,
+        end: datetime,
+        title: str,
+        attendee: str | None = None,
+    ) -> Meeting:
+        """`attendee`: e-mail of the person the room is booked for, if known."""
+        ...

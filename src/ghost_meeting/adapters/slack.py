@@ -26,12 +26,13 @@ class SlackClient(Protocol):
 
 
 class SlackNotifier:
-    def __init__(self, client: SlackClient, user_ids: dict[str, str]) -> None:
+    def __init__(self, client: SlackClient, find_user: Callable[[str], str | None]) -> None:
+        """`find_user` turns an organizer into a Slack ID, None if unknown."""
         self._client = client
-        self._user_ids = user_ids
+        self._find_user = find_user
 
     def notify_organizer(self, action: NotifyOrganizer) -> None:
-        user_id = self._user_ids.get(action.organizer)
+        user_id = self._find_user(action.organizer)
         if user_id is None:
             raise UnknownOrganizerError(f"No Slack ID for organizer {action.organizer!r}")
 

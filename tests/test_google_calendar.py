@@ -153,3 +153,24 @@ def test_create_meeting_inserts_an_event_in_the_rooms_calendar():
 def test_google_calendar_fits_the_port():
     calendar: CalendarProvider = make_calendar([])[0]
     assert calendar is not None
+
+
+def test_a_booking_for_a_person_invites_them_and_carries_their_name():
+    calendar, service = make_calendar([])
+    start, end = datetime(2026, 1, 1, 14, 0), datetime(2026, 1, 1, 15, 0)
+
+    meeting = calendar.create_meeting(
+        "room1", start, end, "Anlık rezervasyon: Ayşe", attendee="ayse@example.com"
+    )
+
+    [call] = service.events().inserted
+    assert call["body"]["attendees"] == [{"email": "ayse@example.com"}]
+    assert call["sendUpdates"] == "all"
+    assert meeting.organizer == "ayse@example.com"
+
+
+def test_a_meeting_the_room_booked_for_somebody_belongs_to_that_person():
+    # Google calls the room the organizer, but a no-show message must reach a human.
+    calendar, _ = make_calendar([room_owned_event()])
+    [meeting] = calendar.meetings_for("room1")
+    assert meeting.organizer == "ahmet@example.com"

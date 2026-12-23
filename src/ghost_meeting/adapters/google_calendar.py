@@ -21,6 +21,15 @@ def _room_declined(event: dict) -> bool:
     )
 
 
+def _responsible(event: dict) -> str:
+    """The person behind the meeting. When the room booked it for somebody,
+    Google calls the room the organizer; then it is the first human guest."""
+    if event["organizer"].get("self"):
+        guests = (a["email"] for a in event.get("attendees", []) if not a.get("self"))
+        return next(guests, event["organizer"]["email"])
+    return event["organizer"]["email"]
+
+
 class GoogleCalendar:
     def __init__(
         self,
@@ -57,7 +66,7 @@ class GoogleCalendar:
                 Meeting(
                     meeting_id=event["id"],
                     room_id=room_id,
-                    organizer=event["organizer"]["email"],
+                    organizer=_responsible(event),
                     start=self._to_local(start["dateTime"]),
                     end=self._to_local(end["dateTime"]),
                 )
@@ -87,22 +96,34 @@ class GoogleCalendar:
         ).execute()
 
     def create_meeting(
-        self, room_id: str, start: datetime, end: datetime, title: str
+        self,
+        room_id: str,
+        start: datetime,
+        end: datetime,
+        title: str,
+        attendee: str | None = None,
     ) -> Meeting:
-        """Book the room in its own calendar; the room account becomes the organizer."""
+        """Book the room in its own calendar; the room account becomes the organizer.
+
+        `attendee` is invited, so the booking also shows up in their own calendar.
+        """
         body = {
             "summary": title,
             "description": "Ghost Meeting: odadaki kişi sesli olarak ayırdı.",
             "start": {"dateTime": self._to_aware(start).isoformat()},
             "end": {"dateTime": self._to_aware(end).isoformat()},
         }
+        options = {}
+        if attendee is not None:
+            body["attendees"] = [{"email": attendee}]
+            options["sendUpdates"] = "all"
         event = self._service.events().insert(
-            calendarId=self._calendar_ids[room_id], body=body
+            calendarId=self._calendar_ids[room_id], body=body, **options
         ).execute()
         return Meeting(
             meeting_id=event["id"],
             room_id=room_id,
-            organizer=event["organizer"]["email"],
+            organizer=_responsible(event),
             start=start,
             end=end,
         )

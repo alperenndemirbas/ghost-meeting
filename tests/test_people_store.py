@@ -67,6 +67,14 @@ def test_one_email_cannot_belong_to_two_people(path):
     assert [person.name for person in store.all()] == ["Furkan"]  # and nobody was replaced
 
 
+def test_a_person_is_found_by_the_email_the_calendar_shows(path):
+    store = PeopleStore(path)
+    store.save(furkan())
+
+    assert store.slack_id_for("Furkan@Example.com") == "U1"
+    assert store.slack_id_for("somebody@example.com") is None
+
+
 def test_delete_removes_only_that_person(path):
     store = PeopleStore(path)
     store.save(furkan())

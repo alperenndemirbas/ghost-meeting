@@ -14,6 +14,8 @@ heard (microphone -> VAD -> Whisper), understood (Ollama) and booked in the cale
 Every conversation is recorded in data/dialogues/ (answer WAVs + trace.json).
 --audio-from-stream: with --converse, listen through the phone's microphone (the
 stream's sound track) instead of this computer's microphone.
+The room camera recognises people registered with /kayit: the question calls them by
+name and the booking is made for them. Others are asked for a name.
 With --slack, people can also register their face with /kayit (see run_registration.py).
 A debug window shows what the camera sees, with boxes around detected people.
 """
@@ -32,7 +34,7 @@ import cv2
 import numpy as np
 from dotenv import load_dotenv
 from googleapiclient.discovery import build
-from run_registration import start_registration
+from run_registration import face_finder, open_people, start_registration
 from slack_sdk import WebClient
 
 from ghost_meeting.adapters.cached import CachedCalendar
@@ -43,6 +45,7 @@ from ghost_meeting.adapters.slack import (
     ACTION_CANCEL,
     ACTION_COMING,
     SlackNotifier,
+    UnknownOrganizerError,
     make_click_handler,
     start_slack_listener,
 )
@@ -52,6 +55,7 @@ from ghost_meeting.adapters.voice import (
     piper_speaker,
     speak_in_background,
 )
+from ghost_meeting.adapters.people_store import PeopleStore
 from ghost_meeting.agent.llm import OllamaClient
 from ghost_meeting.agent.reservation import ReservationAgent
 from ghost_meeting.audio.listener import Listener
@@ -62,6 +66,7 @@ from ghost_meeting.audio.microphone import (
 )
 from ghost_meeting.audio.stt import Transcriber
 from ghost_meeting.audio.vad import SileroVad
+from ghost_meeting.core.actions import NotifyOrganizer
 from ghost_meeting.core.ports import CalendarProvider, Meeting, Notifier, Prompter
 from ghost_meeting.core.state_machine import RoomStateMachine
 from ghost_meeting.dialogue import DialoguePrompter, ReservationDialogue
@@ -69,6 +74,7 @@ from ghost_meeting.trace import TraceRecorder
 from ghost_meeting.runner import RoomRunner
 from ghost_meeting.vision.detector import DEFAULT_MODEL, Detection, PersonDetector
 from ghost_meeting.vision.throttle import Throttle
+from ghost_meeting.vision.visit import VisitRecognizer
 
 DEFAULT_URL = "rtsp://localhost:8554/room1"
 ROOM_ID = "room1"
@@ -146,7 +152,10 @@ def warm_up_and_report(llm: OllamaClient, agent: ReservationAgent, name: str) ->
 
 
 def dialogue_prompter(
-    calendar: CalendarProvider, llm_model: str, audio_url: str | None = None
+    calendar: CalendarProvider,
+    llm_model: str,
+    visit: VisitRecognizer,
+    audio_url: str | None = None,
 ) -> Prompter:
     """Loads every model of the conversation once, at start-up.
 
@@ -174,6 +183,7 @@ def dialogue_prompter(
         calendar=calendar,
         start_trace=TraceRecorder(DIALOGUE_DIR).start,
         beep=beeper(),
+        who=visit.who,
     )
     return DialoguePrompter(dialogue.run)
 
@@ -201,15 +211,33 @@ def build_runner(
     )
 
 
-def connect_slack(user_id: str, organizer: str) -> tuple[Notifier, str, str]:
+class ForgivingNotifier:
+    """Organizers who never registered have no Slack ID here. Say so and go on:
+    one unknown organizer must not stop the whole room."""
+
+    def __init__(self, inner: Notifier) -> None:
+        self._inner = inner
+
+    def notify_organizer(self, action: NotifyOrganizer) -> None:
+        try:
+            self._inner.notify_organizer(action)
+        except UnknownOrganizerError as error:
+            print(f"[slack] nobody notified: {error}")
+
+
+def connect_slack(user_id: str, organizer: str | None, people: PeopleStore) -> tuple[Notifier, str, str]:
     """Reads the tokens from .env; returns the notifier plus the two tokens."""
     load_dotenv()
     bot_token = os.environ.get("SLACK_BOT_TOKEN")
     app_token = os.environ.get("SLACK_APP_TOKEN")
     if not bot_token or not app_token:
         sys.exit("SLACK_BOT_TOKEN or SLACK_APP_TOKEN is missing; check your .env file")
-    # Whoever the calendar names as `organizer` is reached on your Slack account.
-    notifier = SlackNotifier(WebClient(token=bot_token), user_ids={organizer: user_id})
+
+    def find_user(email: str) -> str | None:
+        """Registered people first; `--organizer` is for somebody who is not."""
+        return people.slack_id_for(email) or (user_id if email == organizer else None)
+
+    notifier = ForgivingNotifier(SlackNotifier(WebClient(token=bot_token), find_user))
     return notifier, bot_token, app_token
 
 
@@ -227,7 +255,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--organizer", metavar="EMAIL",
-        help="with --google --slack: the organizer's e-mail whose messages come to you",
+        help="with --google --slack: an organizer who has not registered with /kayit; "
+        "their messages go to the --slack member",
     )
     parser.add_argument(
         "--voice", action="store_true",
@@ -266,8 +295,6 @@ def parse_args() -> argparse.Namespace:
         "(default: 5; 0 = every frame)",
     )
     args = parser.parse_args()
-    if args.google and args.slack and not args.organizer:
-        parser.error("--google with --slack needs --organizer <e-mail>")
     if args.audio_from_stream and not args.converse:
         parser.error("--audio-from-stream only makes sense with --converse")
     return args
@@ -309,9 +336,14 @@ async def main() -> None:
     else:
         dwell = None if args.google else timedelta(seconds=15)
 
+    people, find_faces = open_people(), face_finder()
+    visit = None
     if args.converse:
+        find_faces(np.zeros((640, 640, 3), np.uint8))  # load now, not when somebody walks in
+        visit = VisitRecognizer(find_faces, people.all)
+        print(f"Face recognition ready ({len(people.all())} registered)")
         audio_url = url if args.audio_from_stream else None
-        prompter = dialogue_prompter(calendar, args.llm_model, audio_url)
+        prompter = dialogue_prompter(calendar, args.llm_model, visit, audio_url)
     elif args.voice:
         prompter = voice_prompter()
     else:
@@ -319,13 +351,14 @@ async def main() -> None:
 
     socket = page = None
     if args.slack:
-        organizer = args.organizer or "ahmet"  # "ahmet" is the fake calendar's organizer
-        notifier, bot_token, app_token = connect_slack(args.slack, organizer)
+        # "ahmet" is the fake calendar's organizer.
+        organizer = args.organizer or (None if args.google else "ahmet")
+        notifier, bot_token, app_token = connect_slack(args.slack, organizer, people)
         runner = build_runner(calendar, notifier, tolerance, prompter, dwell)
         # Clicks arrive on Bolt's thread and land in the runner's mailbox.
         click = make_click_handler(ROOM_ID, runner.submit)
         # /kayit and /verilerimi-sil work while the room runs.
-        page, actions, commands = start_registration()
+        page, actions, commands = start_registration(people, find_faces)
         socket = start_slack_listener(
             bot_token,
             app_token,
@@ -354,6 +387,8 @@ async def main() -> None:
             if fresh is not None:
                 detections = fresh
                 count = len(detections)
+                if visit is not None:
+                    visit.observe(frame, count, time.monotonic())
                 runner.advance(datetime.now(), count)
             state = runner.machine.state
             if state != last_state:

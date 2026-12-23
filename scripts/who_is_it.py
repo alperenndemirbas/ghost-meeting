@@ -23,9 +23,7 @@ from ghost_meeting.vision.face_match import cosine_similarity, match_face
 from ghost_meeting.vision.face_quality import Face
 from ghost_meeting.vision.face_recognizer import FaceRecognizer
 from ghost_meeting.vision.face_sighting import combine_best
-
-THRESHOLD = 0.40  # chosen on 2026-12-21 with evaluate_faces.py
-FRAMES = 5
+from ghost_meeting.vision.visit import BEST_FRAMES, THRESHOLD
 
 
 def faces_of(clip: Path) -> list[Face]:
@@ -51,7 +49,7 @@ def main() -> None:
     known = {person.slack_id: person.embedding for person in people}
     names = {person.slack_id: person.name for person in people}
     for clip in clips:
-        vector = combine_best(faces_of(clip), FRAMES)
+        vector = combine_best(faces_of(clip), BEST_FRAMES)
         if vector is None:
             print(f"{clip.stem:22} no usable face")
             continue
