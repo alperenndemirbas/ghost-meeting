@@ -7,7 +7,7 @@ which is not in git; delete it together with the clips.
 
 Usage:
   python scripts/extract_faces.py buffalo_l
-  python scripts/extract_faces.py buffalo_s --only entry/alperen_bright_1
+  python scripts/extract_faces.py buffalo_l --only entry/alperen_bright_1
 
 Several clips can be read at once by starting one process per clip; give each
 its own CPU cores (`taskset -c 0-5 python ...`), or they slow each other down.
@@ -22,7 +22,7 @@ import numpy as np
 from ghost_meeting.vision.face_recognizer import FaceRecognizer
 
 DATA = Path("data/faces")
-MODELS = ["buffalo_l", "buffalo_s"]
+MODELS = ["buffalo_l"]  # buffalo_s was measured too and dropped (smaller margin)
 PER_SECOND = 5  # the live system looks at 5 frames per second
 
 

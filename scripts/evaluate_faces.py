@@ -1,4 +1,4 @@
-"""Compare the face models on the recorded clips and sweep the threshold.
+"""Score the face model on the recorded clips and sweep the threshold.
 
 For every walk-in clip: average the best frames, compare with everyone's
 registration, and count right names, wrong names and "unknown". Each person is
