@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghost Meeting: yüz kaydı</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 17px/1.5 system-ui, sans-serif; max-width: 30rem; margin: 0 auto; padding: 1rem; }
+  h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+  label { display: block; font-weight: 600; }
+  input, button { font: inherit; width: 100%; box-sizing: border-box; padding: .7rem; border-radius: .5rem; }
+  input { border: 1px solid #888; margin: .25rem 0 1rem; }
+  button { border: 0; background: #1a6b3c; color: #fff; font-weight: 600; }
+  button:disabled { opacity: .5; }
+  video { width: 100%; max-height: 55vh; object-fit: contain; background: #111; border-radius: .5rem; margin-top: 1rem; transform: scaleX(-1); }
+  progress { width: 100%; }
+  #status { min-height: 3em; font-size: 1.15rem; font-weight: 600; text-align: center; margin: .75rem 0; }
+</style>
+</head>
+<body>
+<h1>Yüz kaydı</h1>
+<p>Kayıt 10 saniye sürer. Aydınlık bir yerde, kameraya bir kol boyu uzakta ve karede tek başınıza durun.</p>
+<form id="form">
+  <label for="name">Adınız</label>
+  <input id="name" value="{{name}}" maxlength="60" autocomplete="name" required>
+  <button id="start">Kamerayı aç ve kaydet</button>
+</form>
+<video id="video" playsinline muted hidden></video>
+<p id="status" role="status" aria-live="polite"></p>
+<progress id="progress" max="30" value="0" hidden></progress>
+<p><small>Görüntüler yalnızca oda sisteminin bilgisayarına gönderilir ve saklanmaz; sadece yüz vektörünüz kaydedilir.</small></p>
+<script>
+const FRAMES = 30, EVERY_MS = 333, LONGEST_SIDE = 1280;
+const STEPS = ["Kameraya düz bakın", "Başınızı hafifçe sağa çevirin", "Başınızı hafifçe sola çevirin", "Hafifçe yukarı, sonra aşağı bakın", "Tekrar düz bakın"];
+const $ = id => document.getElementById(id);
+const wait = ms => new Promise(done => setTimeout(done, ms));
+const say = text => { $("status").textContent = text; };
+
+async function record(video) {
+  const scale = Math.min(1, LONGEST_SIDE / Math.max(video.videoWidth, video.videoHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  const frames = [];
+  for (let i = 0; i < FRAMES; i++) {
+    say(STEPS[Math.floor(i * STEPS.length / FRAMES)]);
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    frames.push(canvas.toDataURL("image/jpeg", 0.9).split(",")[1]);
+    $("progress").value = i + 1;
+    await wait(EVERY_MS);
+  }
+  return frames;
+}
+
+$("form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const video = $("video");
+  let stream;
+  $("start").disabled = true;
+  try {
+    if (!navigator.mediaDevices) throw new Error("Bu tarayıcı kamerayı açamıyor. Bağlantıyı Safari ya da Chrome'da açın.");
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } } });
+    } catch (error) {
+      throw new Error("Kamera açılamadı. Tarayıcıya kamera izni verip tekrar deneyin.");
+    }
+    video.srcObject = stream;
+    video.hidden = $("progress").hidden = false;
+    await video.play();
+    for (const n of [3, 2, 1]) { say(`Kameraya düz bakın: ${n}`); await wait(1000); }
+    const frames = await record(video);
+    stream.getTracks().forEach(track => track.stop());
+    say("Yüzünüz işleniyor, lütfen bekleyin…");
+    let response;
+    try {
+      response = await fetch(location.href, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: $("name").value, frames }) });
+    } catch (error) {
+      throw new Error("Oda sistemine ulaşılamadı. Wi-Fi bağlantınızı kontrol edip tekrar deneyin.");
+    }
+    const { message } = await response.json();
+    if (!response.ok) throw new Error(message);
+    say("✅ " + message);
+    $("form").hidden = true;
+  } catch (error) {
+    say(error.message);
+    $("start").disabled = false;
+  } finally {
+    if (stream) stream.getTracks().forEach(track => track.stop());
+    video.hidden = $("progress").hidden = true;
+  }
+});
+</script>
+</body>
+</html>

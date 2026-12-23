@@ -1,6 +1,6 @@
 """Slack side of the organizer dialogue: sends the buttoned DM, decodes the clicks."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Protocol
 
@@ -92,16 +92,22 @@ def make_click_handler(
     return handle_click
 
 
-def start_click_listener(
-    bot_token: str, app_token: str, handler: Callable[..., None]
+def start_slack_listener(
+    bot_token: str,
+    app_token: str,
+    actions: Mapping[str, Callable[..., None]],
+    commands: Mapping[str, Callable[..., None]],
 ) -> SocketModeHandler:
-    """Connect to Slack over Socket Mode and route both buttons to `handler`.
+    """Connect to Slack over Socket Mode and route buttons and slash commands.
 
     Returns right away: Bolt runs the connection in its own background thread.
+    Run one listener at a time: Slack sends each event to only one of them.
     """
     app = App(token=bot_token)
-    for action_id in _REPLIES:
+    for action_id, handler in actions.items():
         app.action(action_id)(handler)
+    for command, handler in commands.items():
+        app.command(command)(handler)
     socket = SocketModeHandler(app, app_token)
     socket.connect()
     return socket

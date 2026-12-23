@@ -14,6 +14,7 @@ heard (microphone -> VAD -> Whisper), understood (Ollama) and booked in the cale
 Every conversation is recorded in data/dialogues/ (answer WAVs + trace.json).
 --audio-from-stream: with --converse, listen through the phone's microphone (the
 stream's sound track) instead of this computer's microphone.
+With --slack, people can also register their face with /kayit (see run_registration.py).
 A debug window shows what the camera sees, with boxes around detected people.
 """
 
@@ -31,13 +32,20 @@ import cv2
 import numpy as np
 from dotenv import load_dotenv
 from googleapiclient.discovery import build
+from run_registration import start_registration
 from slack_sdk import WebClient
 
 from ghost_meeting.adapters.cached import CachedCalendar
 from ghost_meeting.adapters.google_auth import get_credentials
 from ghost_meeting.adapters.google_calendar import GoogleCalendar
 from ghost_meeting.adapters.mock import MockCalendar, MockNotifier, MockPrompter
-from ghost_meeting.adapters.slack import SlackNotifier, make_click_handler, start_click_listener
+from ghost_meeting.adapters.slack import (
+    ACTION_CANCEL,
+    ACTION_COMING,
+    SlackNotifier,
+    make_click_handler,
+    start_slack_listener,
+)
 from ghost_meeting.adapters.voice import (
     VoicePrompter,
     beeper,
@@ -309,14 +317,20 @@ async def main() -> None:
     else:
         prompter = None
 
-    socket = None
+    socket = page = None
     if args.slack:
         organizer = args.organizer or "ahmet"  # "ahmet" is the fake calendar's organizer
         notifier, bot_token, app_token = connect_slack(args.slack, organizer)
         runner = build_runner(calendar, notifier, tolerance, prompter, dwell)
         # Clicks arrive on Bolt's thread and land in the runner's mailbox.
-        socket = start_click_listener(
-            bot_token, app_token, make_click_handler(ROOM_ID, runner.submit)
+        click = make_click_handler(ROOM_ID, runner.submit)
+        # /kayit and /verilerimi-sil work while the room runs.
+        page, actions, commands = start_registration()
+        socket = start_slack_listener(
+            bot_token,
+            app_token,
+            {ACTION_COMING: click, ACTION_CANCEL: click, **actions},
+            commands,
         )
         print("Slack listener connected")
     else:
@@ -353,6 +367,8 @@ async def main() -> None:
     finally:
         if socket is not None:
             socket.close()
+        if page is not None:
+            page.shutdown()
         capture.release()
         cv2.destroyAllWindows()
 

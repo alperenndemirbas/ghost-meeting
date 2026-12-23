@@ -21,6 +21,7 @@ dependencies = [
     "numpy",
     "faster-whisper",
     "insightface",
+    "cryptography",
 ]
 
 [project.optional-dependencies]
@@ -28,6 +29,9 @@ dev = ["pytest"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+ghost_meeting = ["adapters/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

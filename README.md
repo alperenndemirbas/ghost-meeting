@@ -117,6 +117,12 @@ With `--google` the real waiting times apply: 10 minutes before the organizer is
 
 The real integrations need Slack tokens in `.env` (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) and a Google OAuth client in `secrets/credentials.json` (log in once with `scripts/google_login.py`).
 
+**Face registration:** add the slash commands `/kayit` and `/verilerimi-sil` to the Slack app, then run `python scripts/run_registration.py` (`run_room.py --slack` already includes it; run only one of them). After consenting in Slack, people record their face with their phone or laptop on a page this computer serves at `https://<its address>:8443`; they must be on the same Wi-Fi and accept the self-signed certificate. Only the face vector is stored, in `data/people.db`. On WSL2 with mirrored networking, allow the port once in an administrator PowerShell:
+
+```powershell
+New-NetFirewallHyperVRule -Name GhostMeetingRegistration -DisplayName "Ghost Meeting registration" -Direction Inbound -VMCreatorId "{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}" -Protocol TCP -LocalPorts 8443 -RemoteAddresses LocalSubnet -Action Allow
+```
+
 ## Privacy
 
 Video and audio are processed only locally. Spoken answers to the booking question are kept on the local disk for debugging. Face data will be stored only with explicit consent. See [PRIVACY.md](PRIVACY.md).
