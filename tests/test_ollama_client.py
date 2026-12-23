@@ -1,4 +1,4 @@
-from ghost_meeting.agent.llm import LlmClient, LlmReply, OllamaClient
+from ghost_meeting.agent.llm import GPU_LAYERS, LlmClient, LlmReply, OllamaClient
 
 SCHEMA = {"type": "object", "properties": {"decision": {"type": "string"}}}
 
@@ -61,6 +61,16 @@ def test_warm_up_loads_the_model_without_asking_anything():
     url, body = post.requests[0]
     assert url.endswith("/api/chat")
     assert body["model"] == "gemma4" and body["messages"] == []
+
+
+def test_every_request_uses_the_same_number_of_gpu_layers():
+    # A different number would make Ollama load the whole model again.
+    post = FakePost(text_answer("{}"))
+    client = OllamaClient("gemma4", post=post)
+    client.warm_up()
+    client.chat([], SCHEMA)
+    layers = [body["options"]["num_gpu"] for _, body in post.requests]
+    assert layers == [GPU_LAYERS, GPU_LAYERS]
 
 
 def test_ollama_client_fits_the_port():

@@ -16,6 +16,11 @@ from typing import Protocol
 DEFAULT_HOST = "http://localhost:11434"
 # Keep the model loaded between questions; loading it takes ~20 s.
 KEEP_ALIVE = "30m"
+# How many of gemma4's 43 layers run on the 4 GB GPU; the rest use the CPU and RAM.
+# Ollama chooses 42 by itself, which fills the memory to the brim: as soon as
+# Whisper needed some, the whole GPU stalled (YOLO froze for 15 s, the LLM for 40 s).
+# With 36, about 330 MB stay free: 15 of 15 rounds fine, answers ~0.3 s slower.
+GPU_LAYERS = 36
 # How long to wait for an answer; a question normally takes ~2-3 s.
 CHAT_TIMEOUT = 120
 # Loading usually takes ~20 s, but the first load after a reboot (files not yet in
@@ -65,7 +70,10 @@ class OllamaClient:
                 "stream": False,  # one complete answer instead of word-by-word pieces
                 "think": False,  # skip the model's hidden reasoning: slower, not needed
                 "keep_alive": KEEP_ALIVE,
-                "options": {"temperature": 0},  # always pick the most likely answer
+                "options": {
+                    "temperature": 0,  # always pick the most likely answer
+                    "num_gpu": GPU_LAYERS,
+                },
             },
             CHAT_TIMEOUT,
         )
@@ -76,7 +84,12 @@ class OllamaClient:
         """Load the model into memory without asking anything (empty conversation)."""
         self._post(
             self._url,
-            {"model": self._model, "messages": [], "keep_alive": KEEP_ALIVE},
+            {
+                "model": self._model,
+                "messages": [],
+                "keep_alive": KEEP_ALIVE,
+                "options": {"num_gpu": GPU_LAYERS},
+            },
             WARM_UP_TIMEOUT,
         )
 
