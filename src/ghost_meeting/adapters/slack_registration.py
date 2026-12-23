@@ -16,7 +16,7 @@ ACTION_DECLINE = "registration_decline"
 CONSENT_TEXT = (
     "*Yüz tanıma kaydı için açık rızanızı istiyoruz*\n"
     "• *Neden:* Odaya girdiğinizde sizi tanıyıp rezervasyonu adınıza yapabilmek için.\n"
-    "• *Ne saklanır:* Adınız, Slack kimliğiniz, rıza zamanınız ve yüzünüzden çıkarılan "
+    "• *Ne saklanır:* Adınız, e-postanız, Slack kimliğiniz, rıza zamanınız ve yüzünüzden çıkarılan "
     "sayısal vektör. Fotoğraf ve video saklanmaz.\n"
     "• *Nerede:* Yalnızca oda sisteminin çalıştığı bilgisayarda. Slack'e veya başka bir "
     "servise gönderilmez.\n"

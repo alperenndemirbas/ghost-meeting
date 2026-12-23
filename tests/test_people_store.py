@@ -3,14 +3,15 @@ from datetime import datetime, timezone
 import numpy as np
 import pytest
 
-from ghost_meeting.adapters.people_store import PeopleStore, Person
+from ghost_meeting.adapters.people_store import EmailTaken, PeopleStore, Person
 
 CONSENT = datetime(2026, 12, 23, 18, 30, tzinfo=timezone.utc)
 VECTOR = np.linspace(-1, 1, 512, dtype=np.float32)
 
 
 def furkan(**changes) -> Person:
-    fields = {"slack_id": "U1", "name": "Furkan", "embedding": VECTOR, "consent_at": CONSENT}
+    fields = {"slack_id": "U1", "name": "Furkan", "email": "furkan@example.com"}
+    fields |= {"embedding": VECTOR, "consent_at": CONSENT}
     return Person(**(fields | changes))
 
 
@@ -25,7 +26,8 @@ def test_a_saved_person_comes_back_unchanged(path):
 
     [person] = store.all()
 
-    assert (person.slack_id, person.name, person.consent_at) == ("U1", "Furkan", CONSENT)
+    assert (person.slack_id, person.name) == ("U1", "Furkan")
+    assert (person.email, person.consent_at) == ("furkan@example.com", CONSENT)
     np.testing.assert_array_equal(person.embedding, VECTOR)
 
 
@@ -55,10 +57,20 @@ def test_registering_again_replaces_the_old_record(path):
     np.testing.assert_array_equal(person.embedding, -VECTOR)
 
 
+def test_one_email_cannot_belong_to_two_people(path):
+    store = PeopleStore(path)
+    store.save(furkan())
+
+    with pytest.raises(EmailTaken):
+        store.save(furkan(slack_id="U2", name="Fatih"))
+
+    assert [person.name for person in store.all()] == ["Furkan"]  # and nobody was replaced
+
+
 def test_delete_removes_only_that_person(path):
     store = PeopleStore(path)
     store.save(furkan())
-    store.save(furkan(slack_id="U2", name="Fatih"))
+    store.save(furkan(slack_id="U2", name="Fatih", email="fatih@example.com"))
 
     assert store.delete("U1") is True
     assert [person.name for person in store.all()] == ["Fatih"]

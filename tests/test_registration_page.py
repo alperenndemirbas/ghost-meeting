@@ -56,8 +56,11 @@ class Site:
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode()
 
-    def send(self, token: str, name: str = "Furkan", frames=(b"one", b"two")) -> tuple[int, str]:
-        body = {"name": name, "frames": [base64.b64encode(f).decode() for f in frames]}
+    def send(
+        self, token: str, name: str = "Furkan", email: str = "furkan@example.com"
+    ) -> tuple[int, str]:
+        frames = [base64.b64encode(frame).decode() for frame in (b"one", b"two")]
+        body = {"name": name, "email": email, "frames": frames}
         return self.request(f"/kayit/{token}", json.dumps(body).encode())
 
 
@@ -90,16 +93,38 @@ def test_nothing_is_served_without_a_valid_link(site, path):
 
 
 def test_sending_the_pictures_registers_the_person(site):
-    status, _ = site.send(site.open_ticket(), name="  Furkan Y  ")
+    status, _ = site.send(site.open_ticket(), name="  Furkan Y  ", email=" Furkan@Example.com ")
 
     assert status == 200
     assert site.received == [[b"one", b"two"]]
-    assert [person.name for person in site.store.all()] == ["Furkan Y"]
+    [person] = site.store.all()
+    # Lower case, so it can be compared with the calendar's addresses.
+    assert (person.name, person.email) == ("Furkan Y", "furkan@example.com")
 
 
 def test_pictures_without_a_valid_link_are_never_looked_at(site):
     assert site.send("guess")[0] == 404
     assert site.received == []
+
+
+@pytest.mark.parametrize("email", ["", "furkan", "furkan@", "a b@example.com", "a@b@example.com"])
+def test_a_wrong_email_is_refused(site, email):
+    status, answer = site.send(site.open_ticket(), email=email)
+
+    assert status == 400
+    assert "e-posta" in json.loads(answer)["message"]
+    assert site.received == []
+
+
+def test_somebody_elses_email_is_refused(site):
+    site.send(site.open_ticket())
+    other = site.registrations.open("U2", "fatih", on_done=lambda: None)
+
+    status, answer = site.send(other, name="Fatih")
+
+    assert status == 409
+    assert "e-posta" in json.loads(answer)["message"]
+    assert [person.slack_id for person in site.store.all()] == ["U1"]
 
 
 def test_an_unclear_face_can_be_tried_again_with_the_same_link(site):
@@ -116,8 +141,15 @@ def test_an_unclear_face_can_be_tried_again_with_the_same_link(site):
 
 @pytest.mark.parametrize(
     "body",
-    [b"not json", b"[]", b'{"name": "F", "frames": []}', b'{"name": " ", "frames": ["YQ=="]}',
-     b'{"name": "F", "frames": ["***"]}', b'{"name": "F", "frames": [1]}'],
+    [
+        b"not json",
+        b"[]",
+        b'{"name": "F", "frames": ["YQ=="]}',
+        b'{"name": "F", "email": "f@example.com", "frames": []}',
+        b'{"name": " ", "email": "f@example.com", "frames": ["YQ=="]}',
+        b'{"name": "F", "email": "f@example.com", "frames": ["***"]}',
+        b'{"name": "F", "email": "f@example.com", "frames": [1]}',
+    ],
 )
 def test_a_malformed_request_is_refused(site, body):
     assert site.request(f"/kayit/{site.open_ticket()}", body)[0] == 400

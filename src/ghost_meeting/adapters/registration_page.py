@@ -11,6 +11,7 @@ import html
 import ipaddress
 import json
 import os
+import re
 import socket
 import ssl
 import threading
@@ -25,6 +26,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from ghost_meeting.adapters.people_store import EmailTaken
 from ghost_meeting.registration import Registrations
 from ghost_meeting.vision.face_enrollment import NotEnoughFaces
 
@@ -33,6 +35,8 @@ PATH = "/kayit/"
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 30 pictures are about 8 MB
 MAX_FRAMES = 40
 MAX_NAME_LENGTH = 60
+MAX_EMAIL_LENGTH = 254
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")  # catches typos, not fakes
 _PAGE = Path(__file__).with_name("registration_page.html").read_text(encoding="utf-8")
 
 EXPIRED = "Bağlantının süresi dolmuş ya da daha önce kullanılmış. Slack'te /kayit yazın."
@@ -96,16 +100,21 @@ class _PageHandler(BaseHTTPRequestHandler):
             self._message(413, "Gönderilen görüntüler çok büyük.")
             return
         try:
-            name, frames = _parse(self.rfile.read(length))
+            name, email, frames = _parse(self.rfile.read(length))
         except ValueError:
-            self._message(400, "Geçersiz istek. Adınızı yazıp tekrar deneyin.")
+            self._message(400, "Adınızı ve e-posta adresinizi kontrol edip tekrar deneyin.")
             return
         try:
             template = self.make_template(frames)
         except NotEnoughFaces:
             self._message(422, UNCLEAR)
             return
-        if self.registrations.complete(token, name, template):
+        try:
+            saved = self.registrations.complete(token, name, email, template)
+        except EmailTaken:
+            self._message(409, "Bu e-posta adresi başka birinin kaydında kullanılıyor.")
+            return
+        if saved:
             self._message(200, f"Teşekkürler {name}, kaydınız tamamlandı. Sayfayı kapatabilirsiniz.")
         else:
             self._message(404, EXPIRED)
@@ -130,17 +139,19 @@ class _PageHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def _parse(body: bytes) -> tuple[str, list[bytes]]:
-    """The name and the JPEGs; ValueError if the request is malformed."""
+def _parse(body: bytes) -> tuple[str, str, list[bytes]]:
+    """The name, the e-mail and the JPEGs; ValueError if the request is malformed."""
     try:
         data = json.loads(body)
-        name, frames = data["name"].strip(), data["frames"]
-        jpegs = [base64.b64decode(frame, validate=True) for frame in frames]
+        name, email = data["name"].strip(), data["email"].strip().lower()
+        jpegs = [base64.b64decode(frame, validate=True) for frame in data["frames"]]
     except (KeyError, TypeError, AttributeError, binascii.Error) as error:
         raise ValueError("malformed request") from error
     if not 0 < len(name) <= MAX_NAME_LENGTH or not 0 < len(jpegs) <= MAX_FRAMES:
         raise ValueError("missing or too long name, or no pictures")
-    return name, jpegs
+    if len(email) > MAX_EMAIL_LENGTH or not _EMAIL.fullmatch(email):
+        raise ValueError("not an e-mail address")
+    return name, email, jpegs
 
 
 def local_address() -> str:

@@ -10,7 +10,7 @@ Ghost Meeting is a personal, non-commercial project that detects unused ("ghost"
 
 ## Face data
 
-Face registration is optional and starts only after explicit consent, given with a button in Slack (`/kayit`). The person then records their face with their own phone or computer on a page served by the owner's machine over the local network. The pictures go straight to that machine, not through Slack, are processed in memory and are not stored. What is stored, only on that machine, is the person's name, Slack ID, time of consent and a numeric face vector. All of it can be deleted at any time with the `/verilerimi-sil` Slack command.
+Face registration is optional and starts only after explicit consent, given with a button in Slack (`/kayit`). The person then records their face with their own phone or computer on a page served by the owner's machine over the local network. The pictures go straight to that machine, not through Slack, are processed in memory and are not stored. What is stored, only on that machine, is the person's name, e-mail address, Slack ID, time of consent and a numeric face vector. All of it can be deleted at any time with the `/verilerimi-sil` Slack command.
 
 ## Sharing
 

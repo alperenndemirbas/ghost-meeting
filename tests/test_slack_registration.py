@@ -88,7 +88,7 @@ def test_consent_gives_a_personal_link(handlers, slack, registrations):
 def test_the_link_is_replaced_once_the_person_is_registered(handlers, slack, registrations):
     handlers[ACTION_CONSENT](ack=slack.ack, body=CLICK_BODY, respond=slack.respond)
 
-    registrations.complete(token_in(slack.messages[0]), "Furkan", VECTOR)
+    registrations.complete(token_in(slack.messages[0]), "Furkan", "furkan@example.com", VECTOR)
 
     assert slack.messages[-1]["replace_original"] is True
     assert "https://" not in slack.messages[-1]["text"]
@@ -104,7 +104,7 @@ def test_declining_opens_nothing(handlers, slack):
 
 def test_delete_command_deletes_the_sender(handlers, slack, registrations):
     registrations.complete(
-        registrations.open("U1", "furkan", on_done=lambda: None), "Furkan", VECTOR
+        registrations.open("U1", "furkan", on_done=lambda: None), "Furkan", "furkan@example.com", VECTOR
     )
 
     handlers[COMMAND_DELETE](ack=slack.ack, body=COMMAND_BODY, respond=slack.respond)

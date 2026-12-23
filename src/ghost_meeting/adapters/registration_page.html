@@ -24,6 +24,8 @@
 <form id="form">
   <label for="name">Adınız</label>
   <input id="name" value="{{name}}" maxlength="60" autocomplete="name" required>
+  <label for="email">E-posta (Google Calendar'da kullandığınız)</label>
+  <input id="email" type="email" maxlength="254" autocomplete="email" required>
   <button id="start">Kamerayı aç ve kaydet</button>
 </form>
 <video id="video" playsinline muted hidden></video>
@@ -74,7 +76,7 @@ $("form").addEventListener("submit", async event => {
     say("Yüzünüz işleniyor, lütfen bekleyin…");
     let response;
     try {
-      response = await fetch(location.href, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: $("name").value, frames }) });
+      response = await fetch(location.href, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: $("name").value, email: $("email").value, frames }) });
     } catch (error) {
       throw new Error("Oda sistemine ulaşılamadı. Wi-Fi bağlantınızı kontrol edip tekrar deneyin.");
     }

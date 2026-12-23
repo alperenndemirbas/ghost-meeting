@@ -67,15 +67,20 @@ class Registrations:
         with self._lock:
             return self._valid(token)
 
-    def complete(self, token: str, name: str, embedding: np.ndarray) -> bool:
-        """Save the person and use up the ticket; False if it is no longer valid."""
+    def complete(self, token: str, name: str, email: str, embedding: np.ndarray) -> bool:
+        """Save the person and use up the ticket; False if it is no longer valid.
+
+        Raises EmailTaken (the ticket stays open) if the e-mail is someone else's.
+        """
         # Checked again under the lock: the person may have withdrawn while
         # their pictures were being processed.
         with self._lock:
             ticket = self._valid(token)
             if ticket is None:
                 return False
-            self._store.save(Person(ticket.slack_id, name, embedding, ticket.consent_at))
+            self._store.save(
+                Person(ticket.slack_id, name, email, embedding, ticket.consent_at)
+            )
             del self._tickets[token]
         try:
             ticket.on_done()

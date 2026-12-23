@@ -14,10 +14,15 @@ from pathlib import Path
 import numpy as np
 
 
+class EmailTaken(Exception):
+    """Somebody else is already registered with this e-mail."""
+
+
 @dataclass(frozen=True)
 class Person:
     slack_id: str  # identifies the person: two people can share a name
     name: str
+    email: str  # how the calendar knows them
     embedding: np.ndarray
     consent_at: datetime  # when they pressed the consent button, with time zone
 
@@ -30,6 +35,7 @@ class PeopleStore:
                 """CREATE TABLE IF NOT EXISTS people (
                     slack_id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
+                    email TEXT NOT NULL UNIQUE,
                     embedding BLOB NOT NULL,
                     consent_at TEXT NOT NULL
                 )"""
@@ -39,28 +45,43 @@ class PeopleStore:
         """Add the person, or replace their old record."""
         if person.consent_at is None or person.consent_at.tzinfo is None:
             raise ValueError("a person needs a consent time with a time zone")
-        with self._open() as db:
-            db.execute(
-                "INSERT OR REPLACE INTO people VALUES (?, ?, ?, ?)",
-                (
-                    person.slack_id,
-                    person.name,
-                    person.embedding.astype(np.float32).tobytes(),
-                    person.consent_at.isoformat(),
-                ),
-            )
+        try:
+            with self._open() as db:
+                # Not "INSERT OR REPLACE": with a taken e-mail that would
+                # silently delete the other person.
+                db.execute(
+                    """INSERT INTO people (slack_id, name, email, embedding, consent_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (slack_id) DO UPDATE SET
+                        name = excluded.name, email = excluded.email,
+                        embedding = excluded.embedding, consent_at = excluded.consent_at""",
+                    (
+                        person.slack_id,
+                        person.name,
+                        person.email,
+                        person.embedding.astype(np.float32).tobytes(),
+                        person.consent_at.isoformat(),
+                    ),
+                )
+        except sqlite3.IntegrityError as error:
+            if error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+                raise EmailTaken(person.email) from error
+            raise
 
     def all(self) -> list[Person]:
         with self._open() as db:
-            rows = db.execute("SELECT slack_id, name, embedding, consent_at FROM people").fetchall()
+            rows = db.execute(
+                "SELECT slack_id, name, email, embedding, consent_at FROM people"
+            ).fetchall()
         return [
             Person(
                 slack_id,
                 name,
+                email,
                 np.frombuffer(embedding, dtype=np.float32),
                 datetime.fromisoformat(consent_at),
             )
-            for slack_id, name, embedding, consent_at in rows
+            for slack_id, name, email, embedding, consent_at in rows
         ]
 
     def delete(self, slack_id: str) -> bool:

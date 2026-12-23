@@ -10,6 +10,7 @@ from ghost_meeting.vision.face_enrollment import NotEnoughFaces
 from ghost_meeting.vision.face_quality import Face
 
 NOW = datetime(2026, 12, 23, 18, 30, tzinfo=timezone.utc)
+EMAIL = "furkan@example.com"
 VECTOR = np.eye(1, 512, dtype=np.float32)[0]
 
 
@@ -42,10 +43,11 @@ def test_completing_a_ticket_saves_the_person_with_the_time_they_consented(
     token = registrations.open("U1", "furkan", on_done=lambda: None)
     clock.now += timedelta(minutes=2)
 
-    assert registrations.complete(token, "Furkan", VECTOR) is True
+    assert registrations.complete(token, "Furkan", EMAIL, VECTOR) is True
 
     [person] = store.all()
     assert (person.slack_id, person.name, person.consent_at) == ("U1", "Furkan", NOW)
+    assert person.email == EMAIL
 
 
 def test_opening_a_ticket_alone_saves_nobody(registrations, store):
@@ -56,10 +58,10 @@ def test_opening_a_ticket_alone_saves_nobody(registrations, store):
 
 def test_a_ticket_works_once(registrations):
     token = registrations.open("U1", "furkan", on_done=lambda: None)
-    registrations.complete(token, "Furkan", VECTOR)
+    registrations.complete(token, "Furkan", EMAIL, VECTOR)
 
     assert registrations.find(token) is None
-    assert registrations.complete(token, "Someone else", VECTOR) is False
+    assert registrations.complete(token, "Someone else", EMAIL, VECTOR) is False
 
 
 def test_a_ticket_expires(registrations, store, clock):
@@ -67,7 +69,7 @@ def test_a_ticket_expires(registrations, store, clock):
     clock.now += TICKET_LIFETIME
 
     assert registrations.find(token) is None
-    assert registrations.complete(token, "Furkan", VECTOR) is False
+    assert registrations.complete(token, "Furkan", EMAIL, VECTOR) is False
     assert store.all() == []
 
 
@@ -85,14 +87,14 @@ def test_a_new_ticket_cancels_the_persons_older_one(registrations):
 
 def test_withdrawing_deletes_the_person_and_their_open_link(registrations, store):
     registrations.complete(
-        registrations.open("U1", "furkan", on_done=lambda: None), "Furkan", VECTOR
+        registrations.open("U1", "furkan", on_done=lambda: None), "Furkan", EMAIL, VECTOR
     )
     still_open = registrations.open("U1", "furkan", on_done=lambda: None)
 
     assert registrations.withdraw("U1") is True
 
     # Otherwise the open link would save them again after they said no.
-    assert registrations.complete(still_open, "Furkan", VECTOR) is False
+    assert registrations.complete(still_open, "Furkan", EMAIL, VECTOR) is False
     assert store.all() == []
 
 
@@ -106,7 +108,7 @@ def test_a_failing_slack_message_does_not_undo_the_registration(registrations, s
 
     token = registrations.open("U1", "furkan", on_done=broken)
 
-    assert registrations.complete(token, "Furkan", VECTOR) is True
+    assert registrations.complete(token, "Furkan", EMAIL, VECTOR) is True
     assert len(store.all()) == 1
 
 
