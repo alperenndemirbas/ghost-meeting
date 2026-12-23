@@ -17,7 +17,7 @@ Work in progress. Working end to end today:
 - ✅ Spoken booking dialogue: TTS → VAD → speech-to-text → local LLM → calendar, tested live
 - ✅ Person detector chosen by measurement on a hand-labeled test set, running as a TensorRT FP16 engine
 
-Face recognition: people who registered (with explicit consent, through Slack) are recognised as they walk in, asked by name, and the room is booked for them. Others are asked for a name. Tested on recorded walk-ins so far; the full live test is next.
+Face recognition: people who registered (with explicit consent, through Slack) are recognised as they walk in, asked by name, and the room is booked for them. Others are asked for a name. Tried live with one registered person: recognised, asked by name, booked, and reached on Slack when the room stayed empty.
 
 Planned after that: forgotten-item detection with a VLM, Docker + dashboard.
 
